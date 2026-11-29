@@ -53,6 +53,20 @@ class Shortlist(unittest.TestCase):
         groups = json.loads(body.split("\n", 2)[1])
         return [(g["dir"], r["name"]) for g in groups for r in g["skills"]]
 
+    def test_closest_rows_show_more_of_their_description(self):
+        # When to use a skill is often said after what it is; the closest few keep that part.
+        long = ("Look up and read paper pages in markdown and fetch structured metadata such as authors, "
+                "linked models, datasets, spaces, repositories and project pages. Use when the user asks "
+                "to summarize or explain a research paper.")
+        path = self.home / ".agents/skills/paper-reader/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\nname: paper-reader\ndescription: {long}\n---\n", encoding="utf-8")
+        self.run_cli(["index", "refresh"])
+        body = self.context("Read the paper pages and list their authors.").split(HEAD, 1)[1]
+        groups = json.loads(body.split("\n", 2)[1])
+        rows = {r["name"]: r["summary"] for g in groups for r in g["skills"]}
+        self.assertIn("Use when the user asks", rows["paper-reader"])
+
     def test_close_skills_are_listed_for_the_agent_to_choose(self):
         context = self.context("Write the weekly status report for my team.")
         self.assertIn(HEAD, context)

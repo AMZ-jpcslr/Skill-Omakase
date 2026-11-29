@@ -44,6 +44,8 @@ cool perfect hello hi hey good awesome sorry so and but also""".split())
 JP_QUESTION=re.compile(r"(?:の|か|かな|って何|は|いい|どう|どっち|なに|何)[?？]?\s*$|[?？]\s*$")
 JP_ASKS_WORK=re.compile(r"(?:て|で)(?:くれ(?:る|ない|ます)|もらえ(?:る|ない|ます)|いただけ(?:る|ます))か?[?？]?\s*$")
 
+TELL_ME=re.compile(r"(?:教えて|知りたい)(?:ください|下さい|ほしい|欲しい|もらえ(?:る|ます)か?|くれ(?:る|ない)?)?[?？!！。\s]*$")
+
 JP_PROHIBIT=re.compile(r"ないで(?:ください|下さい|ほしい|欲しい|おいて)?[?？!！。\s]*$|ないように(?:して(?:ください)?)?[?？!！。\s]*$")
 
 # A link pasted after the request ("…取ってきて https://…") is what the work is on, not the end
@@ -70,12 +72,17 @@ def is_request(part):
     if jp and JP_PROHIBIT.search(part):return False
     if REQUEST.search(part):return True
     if JP_REQUEST_END.search(part) and not INFO_ONLY.search(part):return True
+    # "〜を教えて" is worded like "説明して" or "explain", which already count: the answer to "このリポジトリで
+    # 認証がどう実装されているか教えて" or "設計の方針を教えて" is work on the user's material or design. Only a
+    # question about a word or a fact (INFO_ONLY, or a clause ending in a question) asks just to be told.
+    if jp and TELL_ME.search(part) and not INFO_ONLY.search(part):return True
     if jp:return False
     t=part.strip()
     lead=EN_LEAD.match(t)
     body=t[lead.end():] if lead else t
     first=re.match(r"[a-z]+",body)
-    if not first or len(body.split())<3:return False
+    # A polite lead marks a request however short its verb phrase is ("Please assess.").
+    if not first or len(body.split())<(1 if lead else 3):return False
     if t.endswith("?") and not lead:return False
     return bool(lead) or first.group() not in EN_NOT_VERB
 
@@ -94,8 +101,10 @@ def work_clauses(text):
             continue
         if CONTEXT_ONLY.fullmatch(section):continue
         line=QUOTE.sub(" ",line)
+        prev=""
         for part in SPLIT.split(line):
             part=part.strip(" \t、・-*")
+            said,prev=prev,part
             if EXAMPLE.match(part):
                 # A comma can end an introductory source followed by the actual request.
                 intro,*rest=re.split(r"[、,]",part,maxsplit=1)
@@ -115,6 +124,9 @@ def work_clauses(text):
                 part=head
             part=HEADING.sub("",part)
             if (is_request(part) or video_operation(part) in {"video-explain","video-extract","video-extract-audio","video-extract-frames","video-frames-ocr"} or OUTPUT_LABEL.fullmatch(section) and OUTPUT_VERB.search(part)) and (not refused(part) or video_operation(part)=="video-explain"):
+                # A bare verb ("Please assess.") works on what the sentence before it names.
+                if said and len(re.findall(r"[a-z]+",part))<3 and not re.search(r"[\u3041-\u30ff\u3400-\u9fff]",part):
+                    part=said+" "+part
                 parts.append((section+" "+part if OUTPUT_LABEL.fullmatch(section) else part))
     return parts
 

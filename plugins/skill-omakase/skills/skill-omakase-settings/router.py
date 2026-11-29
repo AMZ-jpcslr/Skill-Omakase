@@ -375,6 +375,12 @@ def tool_note(rows):
 SHORTLIST=25
 # Long enough for the opening and, when the description goes on, the part naming the request's words.
 SHORT_SUMMARY=150
+# The closest few are shown at more length. A description often says when to use the skill only
+# after what it is ("Look up and read paper pages ... Use when the user ... asks to summarize"), and
+# a cut there hides the reason it fits, so the agent passes over the fitting skill or picks a
+# neighbour whose shown part reads closer. Only the first few, where the choice is made, get it.
+LEAD_ROWS=8
+LEAD_SUMMARY=320
 
 # In Claude Code, skills in its own list are not repeated in the shortlist above; instead the closest
 # few of them by the same search are named, best first, with their excerpts. The closest few by score
@@ -399,8 +405,10 @@ def related_skills(idx,prompt,exclude,claude,native_exclude=()):
     try:
         found=idx["find"](work,SHORTLIST+len(exclude)+(NATIVE_TOP if claude else 0),ratio=0,
                           summary_len=SHORT_SUMMARY,pool=pool)
+        lead={r["path"]:r["summary"] for r in idx["find"](work,LEAD_ROWS,ratio=0,summary_len=LEAD_SUMMARY,pool=pool)}
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         return [],unsure,[],kinds
+    found=[dict(r,summary=lead.get(r["path"],r["summary"])) for r in found]
     native=(Path.home()/".claude"/"skills").resolve()
     groups={}
     natives=[]

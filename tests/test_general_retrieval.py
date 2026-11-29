@@ -60,6 +60,22 @@ class RequestForm(unittest.TestCase):
                      "次に学ぶならどっちがいいと思う?"):
             self.assertFalse(is_request(text), text)
 
+    def test_asking_to_be_told_about_the_work(self):
+        # "〜を教えて" about the user's code or design is worded like "説明して"; a question about a
+        # word or a fact is not work.
+        is_request = OPEN["is_request"]
+        for text in ("このリポジトリで認証がどう実装されているか、コードを根拠に教えて",
+                     "命名やステータスコードの方針を教えてください", "新しく増えたアクセシビリティ違反だけ教えてくれる?"):
+            self.assertTrue(is_request(text), text)
+        for text in ("配列とリストの違いを一言で教えて", "このエラーの意味を教えて", "これってどういう意味?"):
+            self.assertFalse(is_request(text), text)
+
+    def test_short_polite_request_keeps_its_subject(self):
+        clauses = OPEN["work_clauses"]("Is hiring event staff as 1099 contractors in California risky? Please assess.")
+        self.assertEqual(len(clauses), 1)
+        self.assertIn("1099 contractors", clauses[0])
+        self.assertEqual(OPEN["work_clauses"]("Thanks, that works great!"), [])
+
     def test_file_names_give_only_their_format(self):
         self.assertEqual(OPEN["strip_references"]("notes-en.md を要約して").split(), ["を要約して"])
         self.assertEqual(OPEN["file_formats"]("経費.xlsx と src/a.py を見て"), frozenset({"xlsx", "py"}))
