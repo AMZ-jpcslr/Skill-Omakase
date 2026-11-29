@@ -268,8 +268,15 @@ class HookBuildsIndex(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
                 return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
 
+            # Some unrelated skills, so the search has the word weights of a real install.
+            for i, topic in enumerate(("sql queries", "slide decks", "unit tests", "invoice pdfs", "docker images",
+                                       "email newsletters", "budget sheets", "react components", "git rebases",
+                                       "terraform modules", "csv cleanup", "api clients", "logo vectors",
+                                       "podcast audio", "seo audits", "chess openings", "recipe cards",
+                                       "tax forms", "map tiles", "kubernetes manifests")):
+                write_skill(home / ".agents/skills", f"filler-{i}", f"Work with {topic}.")
             self.assertNotIn("nihongo", hook())
-            write_skill(home / ".agents/skills", "nihongo", "Japanese writing and Japanese proofreading; polish Japanese prose.")
+            write_skill(home / ".agents/skills", "nihongo", "Japanese writing and Japanese proofreading; polish Japanese prose. 日本語の文章を自然に整える。")
             self.assertIn('"name": "nihongo"', hook())
 
 

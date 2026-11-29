@@ -242,135 +242,6 @@ def features(value):
     return (frozenset(latin),frozenset(jp),frozenset(k for k,p in PATTERNS.items() if p.search(text) or p.search(tight)))
 
 
-def pair_of_kinds(*kinds):
-    """A request pattern that needs two different kinds of signal, in either order. One word
-    said twice is not evidence of the compound: "索引" twice can be any index (the router's
-    own skill index too), while "クエリ" with "索引", or "索引" with "遅い", names the work."""
-    return "|".join(f"(?:{a}).*?(?:{b})" for a in kinds for b in kinds if a != b)
-
-
-# Cross-language verbs and artefacts. Match a structured operation, not an individual
-# skill or example prompt. A specialised candidate must demonstrate that operation.
-ROLES = {
-    "video-create": (
-        r"(?:動画|映像|アニメーション).*?(?:作って|作成|制作|生成|書き出|作り直)|(?:作成|制作|生成).*?(?:動画|映像)",
-        r"\bvideo (?:creation|production|generation)\b|\b(?:create|produce|render|generate)\b[^.;]{0,35}\b(?:walkthrough )?videos?\b|\bgenerate media\b",
-        r"\b(?:stitch projects|ai video|video and audio)\b"),
-    "video-edit": (
-        r"(?:動画|映像|録画).*?(?:編集|字幕|テロップ|切って|切り詰め|トリミング)",
-        r"\b(?:video and audio|video|media)\b[^.;]{0,60}\b(?:edit(?:ing)?|overlays/subtitles)\b|\bedit\b[^.;]{0,30}\bvideo\b",
-        r"\b(?:video perception|edit)\b"),
-    "video-frames-ocr": (
-        r"(?:動画|映像|録画|mp4).*?(?:数秒おき|フレーム|コマ|静止画|画像).*?(?:文字認識|読[むみ]|ocr)",
-        r"(?=.*\b(?:video|videos|mp4)\b)(?=.*\b(?:key ?frames?|frames?)\b)(?=.*\bocr\b)",
-        r""),
-    "audio-transcription": (
-        r"(?:録音|音声).*?(?:書き起こ|文字起こ|書き起し|文字に|文章に)",
-        r"(?=.*\b(?:audio|speech|recordings?)\b)(?=.*\b(?:transcri\w+|speech.to.text)\b)",
-        r"\b(?:azure|sdk|api)\b"),
-    "document-form-fill": (
-        r"(?<![a-z0-9])pdf(?![a-z0-9]).*?(?:フォーム|申込書|申請書|記入欄|氏名欄|入力欄).*?(?:入力|記入|埋め)",
-        r"(?=.*\bpdf\b)(?=.*\b(?:forms?|fill(?:ed|ing)?)\b)",
-        r""),
-    "document-review": (
-        r"(?:(?<![a-z0-9])(?:docx|word)(?![a-z0-9])|ワード).*?(?:変更履歴|修正履歴|校閲|共同編集)",
-        r"(?=.*\b(?:docx|word)\b)(?=.*\b(?:edit|tracked changes|track changes|review|comments)\b)",
-        r"\b(?:convert|conversion|sdk)\b"),
-    "query-performance": (
-        pair_of_kinds(r"クエリ|(?<![a-z])sql(?![a-z])", r"索引|インデックス", r"実行計画",
-                      r"パフォーマンス|遅い|遅く|高速|速く|最適|チューニング"),
-        r"(?=.*\b(?:queries|query)\b)(?=.*\b(?:indexing|indexes|indices|index|query plan)\b)(?=.*\b(?:optimization|tuning|slow|performance)\b)",
-        r"\b(?:postgresql|postgres|neon|mysql|sqlite|mongodb)\b"),
-    "product-language": (
-        r"(?:翻訳ファイル|言語切り替え|言語を切り替え|多言語化|ローカライズ|右から左).*?(?:言語|翻訳|修正|確認|移して|文言|対応)",
-        r"(?=.*\b(?:internationalization|locali[sz]ation|i18n)\b)(?=.*\b(?:translations?|locale|rtl|hardcoded strings)\b)",
-        r""),
-}
-ROUTE_PATTERNS = [(key,re.compile(query),re.compile(r"\A"+evidence if evidence.startswith("(?=") else evidence),re.compile(limit) if limit else None)
-                  for key,(query,evidence,limit) in ROLES.items()]
-
-VIDEO_EXTRA_EVIDENCE = {
-    "video-extract-frames": r"\A(?=.*\b(?:video|videos|mp4|footage)\b)(?=.*\b(?:extract\w*|capture\w*)\b)(?=.*\b(?:frames?|stills?)\b)",
-    "video-extract-audio": r"\A(?=.*\b(?:video|videos|mp4|footage|ffmpeg)\b)(?=.*\b(?:extract\w*|transcri\w*|convert\w*)\b)(?=.*\b(?:audio|speech)\b)",
-    "video-extract": r"\A(?=.*\b(?:video|videos|mp4|footage)\b)(?=.*\b(?:extract\w*|transcri\w*)\b)",
-}
-
-def role_picks(parts, records, explanations=None):
-    """Choose only candidates with positive evidence for all requested role constraints."""
-    # Stitch together adjacent parts for selection when a second sentence names an
-    # operation on the same artefact. Prefer a specialised compound to a generic edit.
-    whole="。".join(parts)
-    video_by_part={i: op for i,part in enumerate(parts) if (op:=video_operation(part))}
-    active=[]
-    for key,op,evidence,limit in ROUTE_PATTERNS:
-        if key.startswith("video-"):
-            matches=[part for i,part in enumerate(parts) if video_by_part.get(i)==key]
-            if matches:
-                active.append((key,"。".join(matches),evidence,limit))
-        else:
-            # Non-video roles retain their existing cross-sentence matching.
-            matched=op.search(whole)
-            if matched:
-                active.append((key,matched.group(),evidence,limit))
-    for key,rx in VIDEO_EXTRA_EVIDENCE.items():
-        matches=[part for i,part in enumerate(parts) if video_by_part.get(i)==key]
-        if matches:
-            active.append((key,"。".join(matches),re.compile(rx),None))
-    picks=[]
-    # Explicit video roles must not fall through to unrelated metadata matches.
-    # A general request mentioning video is also insufficient to infer extraction.
-    # A request that only mentions a video (a summary of one) is still matched by content.
-    covered={i for i,op in video_by_part.items() if op!="video-unspecified"}
-    for key,role_text,evidence,limit in active:
-        span=set()
-        if not key.startswith("video-"):
-            first_start=whole.index(role_text)
-            first=whole.count("。",0,first_start)
-            last=whole.count("。",0,first_start+len(role_text))
-            span=set(range(first,last+1))
-        ql=features(role_text)[0]
-        choices=[]
-        for row in records:
-            desc=normalize(row["description"])
-            name=normalize(row["name"])
-            positive=re.split(r"(?i)\b(?:do not use|not intended for|avoid using)\b",desc,maxsplit=1)[0]
-            evidence_text=name+" "+positive
-            if not evidence.search(evidence_text): continue
-            restricted=limit.search(evidence_text) if limit else None
-            score=8
-            score+=2*len(ql & features(name)[0])
-            if restricted and not (features(restricted.group())[0]&ql): score-=3
-            # Stronger evidence for functions explicitly requested, rather than
-            # incidental media or provider references.
-            if key=="video-edit" and re.search(r"字幕|テロップ",whole):
-                score+=2 if re.search(r"\b(?:subtitles?|captions?|text overlays)\b",positive) else 0
-            if key=="video-edit":
-                score+=3 if re.search(r"\b(?:edit timelines?|trimm?ing|cuts?)\b",positive) else 0
-                score-=4 if re.search(r"\b(?:generative video editing|text-to-video|lora)\b",positive) else 0
-            if key=="document-review":
-                score+=3 if re.search(r"\b(?:track(?:ed)? changes|review|comments)\b",positive) else 0
-            if key=="audio-transcription":
-                score+=2 if re.search(r"\b(?:recordings?|documentation|markdown)\b",positive) else 0
-            if key=="query-performance":
-                score+=2 if re.search(r"\bquery plans?\b",positive) else 0
-            if key=="product-language":
-                score+=2 if re.search(r"\b(?:locale|hardcoded strings|rtl)\b",positive) else 0
-            if key=="video-create":
-                if re.search(r"\b(?:extract\w*|transcri\w*)\b",name) and not re.search(r"\bvideo (?:creation|production|generation)\b",positive): continue
-                if re.search(r"\bvideo creation\b",positive): score+=2
-                score+=len((ql & features(positive)[0]) - features(name)[0])
-            choices.append((score,row))
-        choices.sort(key=lambda item:(-item[0],item[1]["name"],item[1]["path"]))
-        if choices and (len(choices)==1 or choices[0][0]>choices[1][0]):
-            # A role that settles on no single skill leaves its clause to general retrieval.
-            covered.update(span)
-            picks.append(("open-search",choices[0][1]))
-            if explanations is not None:
-                explanations.setdefault(choices[0][1]["path"], {
-                    "operation":key, "basis":"operation_match",
-                    "score":choices[0][0], "runner_up":choices[1][0] if len(choices)>1 else None})
-    return picks,covered
-
 def keyword_terms(row):
     """Index-time keywords and aliases (written by the host model at refresh), normalized."""
     out=[]
@@ -709,15 +580,12 @@ def posted(q,post):
         w for f in q.files for w in words(f.rsplit(".",1)[0])}
     return sorted({i for t in terms for i in post.get(t,())})
 
-def rank_open(parts, records, known_for, top=8, explanations=None, prepared=None, prompt=None):
+def rank_open(parts, records, top=8, explanations=None, prepared=None, prompt=None):
     """Retrieve by content and reject weak candidates.
     prepared: optional {path: prepare(row)} computed ahead of time."""
-    primary,covered=role_picks(parts,records,explanations)
     context=context_of(prompt,parts) if prompt else ""
-    parts=[p for idx,p in enumerate(parts) if idx not in covered and not known_for(p)]
-    if not parts:return primary
+    if not parts or not records:return []
     if prepared is None:prepared={}
-    if not records:return primary
     post=getattr(prepared,"post",None)
     order=getattr(prepared,"order",None)
     if post is not None and order is not None and order==[r["path"] for r in records]:
@@ -726,7 +594,7 @@ def rank_open(parts, records, known_for, top=8, explanations=None, prepared=None
     else:
         full=[(row,prepared.get(row["path"]) or prepare(row)) for row in records]
         counts=getattr(prepared,"counts",None) or catalog_counts(c[1] for c in full)
-    out=list(primary)
+    out=[]
     listed=[]
     for part in parts:
         q=Query(part,context,counts)
