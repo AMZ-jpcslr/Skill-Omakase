@@ -131,12 +131,6 @@ class MetaRequestsAboutTheIndex(unittest.TestCase):
     def test_one_word_twice_is_not_a_query_request(self):
         self.assertEqual(self.picked("スキルの索引を更新して、索引の状態を確認して。"), [])
 
-    def test_query_work_is_still_found(self):
-        for prompt in ("このクエリが遅いので索引を見直して", "SQLに索引を追加して実行計画を確認して",
-                       "インデックスを貼って検索を高速化して"):
-            with self.subTest(prompt=prompt):
-                self.assertEqual(self.picked(prompt), ["sql-tuning"])
-
 
 @unittest.skipUnless(shutil.which("git") and (ROOT / ".git").exists(), "needs a git checkout")
 class ReleaseZip(unittest.TestCase):

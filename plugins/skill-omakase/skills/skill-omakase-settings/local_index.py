@@ -31,28 +31,6 @@ OPEN=runpy.run_path(str(Path(__file__).with_name("open_routing.py")))
 # Cached features are valid only for the exact routing code that produced them.
 FEATURE_KEY=hashlib.sha256(Path(__file__).with_name("open_routing.py").read_bytes()).hexdigest()[:16]
 
-# Targets and verbs must agree in the same clause or a conjunction without a sentence break.
-CAPS=[
- ("spreadsheet", r"excel|xlsx|スプレッドシート|表計算|精算表|予算表", r"集計|検算|照合|数式|計算|作成|編集|calculate|formula", ("xlsx-official","xlsx","spreadsheets"), ("spreadsheet","formula","recalculation")),
- ("pdf", r"pdf", r"抽出|変換|表を取り|結合|分割|作成|編集|extract|convert|merge", ("pdf-official","pdf"), ("pdf","extract","document")),
- ("slides", r"スライド|pptx|powerpoint|プレゼン資料", r"作成|整え|編集|直し|デザイン|作って|更新|create|edit", ("pptx-official","pptx","slides"), ("presentation","slide","deck")),
- ("meeting", r"議事録|会議メモ|meeting notes", r"まとめ|作成|要約|整理|決定事項|担当と期限|summari|action item", ("bulletmind","meeting-notes","internal-comms"), ("meeting","minutes","action item")),
- ("office-writing", r"上司向け|経営層|社内向け|部長向け|社内報告", r"報告|まとめ|要約|書|作成|draft|report", ("internal-comms",), ("internal communication","leadership","updates")),
- ("frontend", r"画面|ui|frontend|サイト|ダークモード", r"デザイン|配色|レイアウト|見やす|読みにく|スタイル|css|試作|design|contrast", ("frontend-design","ui-ux-pro-max"), ("frontend","design","accessibility")),
- ("browser-testing", r"ブラウザ|playwright|web画面", r"検証|確認|テスト|再現|test|check", ("webapp-testing","playwright","browser-testing"), ("browser","testing","automation")),
- ("japanese-style",None,None,(), ("自然な日本語","推敲","校正","日本語文章","言い回し","japanese writing","japanese proofreading")),
- ("readme", None,None,("readme","documentation"), ("readme","documentation","technical writing")),
- ("debugging",None,None,("debugging-and-error-recovery","systematic-debugging","bug-hunter"), ("debugging","root cause","reproduce")),
- ("javascript-testing",None,None,("javascript-testing-patterns","test-driven-development"), ("javascript","testing","regression")),
- ("python-testing",None,None,("python-testing-patterns","tdd-workflow"), ("python","testing","pytest")),
- ("regression-testing",None,None,("tdd-workflow","test-driven-development"), ("regression","testing","test-driven")),
- ("career-writing",None,None,("draft-career-es",), ("career","application","cover letter")),
- ("word-revisions",None,None,("docx-official","documents","docx"), ("word","tracked changes","docx")),
-]
-CAP_BY_NAME={x[0]:x for x in CAPS}
-NEG=re.compile(r"(?:作成|編集|変更|変換|実行|追加|公開|操作|抽出|集計|計算|照合|検証|修正)(?:は|を)?(?:しない|不要|禁止)|(?:は|が)(?:不要|禁止)|読み取りだけ|(?:方法|意味)(?:を教えて|は何)|(?:しなくて|しなくても)(?:いい|よい)")
-FENCE=re.compile(r"(?ms)^[ \t]*[~\x60]{3,}.*?^[ \t]*[~\x60]{3,}[^\n]*")
-QUOTE=re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”")
 GENERIC=re.compile(r"(?:を|して|する|ください|お願い|みて|見て|対応|修正|作成|更新|テスト|変換|skill|workflow|best|coding|agent)",re.I)
 ACTION=re.compile(r"作成|更新|修正|推敲|校正|添削|書き直|整え|言い換|変換|整理|作って|追加|抽出|集計|照合|確認|検証|実装|直して|(?:build|create|edit|fix|extract|convert|test)\b",re.I)
 
@@ -210,105 +188,15 @@ def scan(roots_to_scan,idx,changed=None):
     write_json(idx,{"version":FORMAT,"roots":scanned,"records":current})
     return {**stats,"indexed":len(current),"roots":len(scanned)}
 
-def clauses(prompt):
-    clean=QUOTE.sub(" ",FENCE.sub(" ",norm(prompt)))
-    return [p for p in re.split(r"[\n。；;]",clean) if not NEG.search(p)]
-
-JP_LANGUAGE=re.compile(r"日本語|japanese\b",re.I)
-JP_EDIT=re.compile(r"推敲|校正|添削|(?:書き|言い換え|整え|自然に)[^\n。]{0,12}(?:直し|直す|換え)|書き換|書き直|整え|言い換|直し|直す|polish|proofread|rewrite",re.I)
-JP_QUALITY=re.compile(r"推敲|校正|添削|自然|不自然|ぎこち|読みやす|言い回し|文体|aiっぽ|ai臭|natural|fluency|polish|proofread",re.I)
-JP_STYLE_NO=re.compile(r"(?:文体|語調|言い回し|推敲|校正|添削)(?:は|を|の変更は)?(?:変更しない|変えない|しない|不要|そのまま|維持|保持)|(?:推敲|校正|添削)せず|リンク(?:先)?だけ|urlだけ",re.I)
-
-def japanese_style(prompt,parts):
-    clean=QUOTE.sub(" ",FENCE.sub(" ",norm(prompt)))
-    if JP_STYLE_NO.search(clean):
-        return False
-    return any(JP_LANGUAGE.search(p) and JP_EDIT.search(p) and JP_QUALITY.search(p) for p in parts)
-
-def capabilities(prompt,guide_names):
-    parts=clauses(prompt)
-    extra=[]
-    for tag,target,op,*_ in CAPS:
-        if target and any(re.search(target,p) and re.search(op,p) for p in parts):
-            extra.append(tag)
-    if japanese_style(prompt,parts):
-        extra.append("japanese-style")
-    # Word editing containing pasted meeting notes is not necessarily a meeting task.
-    if "word-revisions" in guide_names:
-        extra=[k for k in extra if k!="meeting" or any(
-            re.search(r"(議事録|会議メモ)(?:を|の内容を)(?:別途|別に)?(?:要約|整理|まとめ)",p) for p in parts)]
-    return list(dict.fromkeys([*guide_names,*extra])),parts
-
-def rank_fixed(prompt,records,guide_names):
-    stages,parts=capabilities(prompt,guide_names)
-    picks=[]
-    for stage in stages:
-        _,_,_,preferred,terms=CAP_BY_NAME[stage]
-        candidates=[]
-        for r in records:
-            n=r["name"]; meta=norm(r["description"])
-            if stage=="japanese-style" and not JP_LANGUAGE.search(meta):continue
-            prior=1000-10*preferred.index(n) if n in preferred else 0
-            matches=sum(w in meta for w in terms)
-            score=prior+matches if prior or matches>=2 else 0
-            if score:candidates.append((score,r))
-        candidates.sort(key=lambda x:(-x[0],x[1]["name"],x[1]["path"]))
-        if candidates and (len(candidates)==1 or candidates[0][0]>candidates[1][0]):
-            picks.append((stage,candidates[0][1]))
-    # Conservative fallback for locally authored skills with specific names
-    # outside the bundled task categories. Require at least two meaningful
-    # distinct whole tokens and an action, not a product/topic mention alone.
-    if not stages and any(ACTION.search(p) for p in parts):
-        clean=" ".join(parts)
-        words=set(re.findall(r"[a-z0-9]+",clean))
-        options=[]
-        for row in records:
-            tokens=[t for t in row["name"].split("-") if len(t)>=3 and not GENERIC.fullmatch(t)]
-            hits={t for t in tokens if t in words}
-            if len(hits)>=2 and len(hits)==len(set(tokens)):
-                options.append((len(hits),row))
-        options.sort(key=lambda x:(-x[0],x[1]["name"],x[1]["path"]))
-        if options and (len(options)==1 or options[0][0]>options[1][0]):
-            picks.append(("specific-local", options[0][1]))
-    seen=set()
-    return [(stage,r) for stage,r in picks if r["path"] not in seen and not seen.add(r["path"])]
-
-def rank(prompt,records,guide_names,explanations=None,prepared=None):
+def rank(prompt,records,guide_names=(),explanations=None,prepared=None):
+    """[(stage,row)]: the skills whose descriptions clearly answer a work clause of the prompt by
+    the search score alone (one far ahead, or a short list of close ones). The hook does not use
+    it; skill-suggest does, to tell which requests an installed skill already covers."""
     parts=OPEN["work_clauses"](prompt)
     if not parts:return []
-    clean="。".join(parts)
-    if JP_STYLE_NO.search(norm(prompt)):
-        clean+="。文体は維持"
-    fixed=rank_fixed(clean,records,guide_names)
-    known=lambda part: capabilities(part,[])[0] or any(
-        tag in guide_names and re.search(rx,part) for tag,rx in (
-            ("readme",r"\breadme\b"),("debugging",r"不具合|バグ|原因|debug|bug"),
-            ("career-writing",r"応募書類|エントリーシート|志望動機|\bes\b"),
-            ("word-revisions",r"変更履歴|word|docx"),
-            ("regression-testing",r"回帰テスト|regression test"),
-            ("python-testing",r"回帰テスト|regression test"),
-            ("javascript-testing",r"回帰テスト|regression test")))
-    # A guide-only stage (debugging, testing) names how to work, not what the work is about.
-    # When the request also names its subject ("SwiftUIのリスト画面が…原因を調べて"), skills
-    # about that subject are retrieved too, and the general one is offered beside them.
-    general={name for name,target,*_ in CAPS if target is None}
-    soft=[x for x in fixed if x[0] in general]
-    opened=OPEN["rank_open"](parts,records,known if not soft else (lambda part:capabilities(part,[])[0]),
-                             explanations=explanations,prepared=prepared,prompt=prompt)
-    # When another fixed task is present, keep the subject and guide stages so
-    # the shortlist filter below only drops the genuinely loose matches.
-    if soft and opened and len(soft)==len(fixed):
-        fixed=[x for x in fixed if x not in soft]
-        opened=[("open-shortlist",r) for _,r in opened]+[("open-shortlist",r) for _,r in soft]
-    results=fixed+opened
-    # Beside a confident pick, a list of loose matches from the request's other sentences
-    # (its output format, what to keep) is noise.
-    if any(k!="open-shortlist" for k,_ in results):
-        results=[(k,r) for k,r in results if k!="open-shortlist"]
     seen=set()
-    return [(k,r) for k,r in results if r["path"] not in seen and not seen.add(r["path"])]
-
-EDIT_OPS=frozenset({"edit","proofread","translate","ai-writing"})
+    return [(k,r) for k,r in OPEN["rank_open"](parts,records,explanations=explanations,prepared=prepared,prompt=prompt)
+            if r["path"] not in seen and not seen.add(r["path"])]
 
 def claude_location(path,root):
     """Direct personal skills take precedence over account-synced skills, then other copies."""
@@ -478,7 +366,6 @@ def snippet(text, request, limit=180):
     return clean[:head].rstrip()+"… "+summary(clean[start:],room)
 
 # Indexed SKILL.md files found edited while routing; the hook rereads them (auto_index.py).
-STALE=[]
 
 def indexed_path(row,allowed):
     p=Path(row["path"])
@@ -490,37 +377,6 @@ def indexed_path(row,allowed):
         return p if p.resolve(strict=True)==p else None
     except (OSError,ValueError,RuntimeError):
         return None
-
-def active_refs(prompt,guide_names,index=INDEX):
-    obj=read_json(index,{})
-    # An index from the previous format still routes until the next refresh rereads it.
-    if not isinstance(obj,dict) or obj.get("version") not in READABLE_FORMATS:return []
-    out=[]
-    allowed=[p for p in map(safe_root,(*DEFAULT,*roots())) if p is not None]
-    explanations={}
-    # A request to edit existing text is a weak fit for a skill that only creates new
-    # material; such candidates are named, not handed with a read instruction.
-    request=" ".join(OPEN["work_clauses"](prompt))
-    asked=OPEN["features"](request)[2]
-    editing=bool(asked&EDIT_OPS or JP_EDIT.search(request)) and "create" not in asked
-    records,prepared=catalog(obj,index)
-    for stage,row in rank(prompt,records,guide_names,explanations,prepared):
-        p=indexed_path(row,allowed)
-        if p is None:continue
-        try:
-            now=p.stat()
-        except (OSError,RuntimeError):continue
-        if row["stamp"]!=[now.st_mtime_ns,now.st_size,now.st_ino]:
-            # Edited since it was indexed: not offered on old metadata, and reread right after.
-            STALE.append(row["path"])
-            continue
-        offered=OPEN["features"](row["name"]+" "+row.get("description",""))[2]
-        fit="name_only" if editing and "create" in offered and not offered&EDIT_OPS else "choose" if stage=="open-shortlist" else "read"
-        out.append({"stage":stage,"name":row["name"],"path":p.as_posix(),"fit":fit,
-                    "summary":snippet(row.get("description",""),prompt),**({"kind":row["kind"]} if row.get("kind") else {}),
-                    "selection_reason":(explanations.get(row["path"]) if stage.startswith("open-") else None)
-                    or {"operation":stage, "basis":"local_name_match" if stage=="specific-local" else "fixed_stage_match"}})
-    return out[:8]
 
 def scored(task,index=INDEX):
     """[(score,row)] of every installed skill sharing evidence with the task, best first."""

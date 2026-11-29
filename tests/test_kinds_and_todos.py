@@ -77,12 +77,8 @@ class KindsAndTodos(unittest.TestCase):
         self.assertIn('"config-tests"', txt)
         self.assertIn(WRITING_RULE, txt)
 
-    def test_tool_candidates_are_weighed_not_read(self):
+    def test_tool_note_only_beside_tool_candidates(self):
         R = runpy.run_path(str(CORE / "router.py"))
-        refs = [{"name": "drive-sync", "fit": "read", "kind": "tool"}, {"name": "key-points", "fit": "choose", "kind": "writing"}]
-        out = R["demote_tools"](refs)
-        self.assertEqual([r["name"] for r in out], ["key-points", "drive-sync"])
-        self.assertEqual(out[1]["fit"], "choose")
         self.assertEqual(R["tool_note"]([{"kind": "task"}]), "")
         self.assertIn("kind が tool", R["tool_note"]([{"kind": "tool"}]))
 
