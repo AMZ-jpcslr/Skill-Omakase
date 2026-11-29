@@ -101,6 +101,54 @@ def claude_runner(prompt):
     return data
 
 
+def find_codex():
+    """The Codex CLI: CODEX_EXE, then PATH."""
+    from pathlib import Path
+    named = os.environ.get("CODEX_EXE")
+    if named and Path(named).is_file():
+        return named
+    return shutil.which("codex")
+
+
+def strict(schema):
+    """The schema with every object closed, as OpenAI structured outputs require."""
+    if isinstance(schema, dict):
+        out = {k: strict(v) for k, v in schema.items()}
+        if out.get("type") == "object":
+            out["additionalProperties"] = False
+        return out
+    if isinstance(schema, list):
+        return [strict(x) for x in schema]
+    return schema
+
+
+def codex_runner(prompt):
+    """Ask Codex headlessly (codex exec): read-only sandbox, no session saved, in an empty folder,
+    this router's hook off. The final message is held to the schema and read from a file."""
+    import tempfile
+    from pathlib import Path
+    exe = find_codex()
+    if not exe:
+        raise RuntimeError("codex command not found")
+    with tempfile.TemporaryDirectory(prefix="skill-omakase-kw-") as tmp:
+        schema, last = Path(tmp) / "schema.json", Path(tmp) / "last.json"
+        schema.write_text(json.dumps(strict(SCHEMA)), encoding="utf-8")
+        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
+               "--color", "never", "-C", tmp, "--output-schema", str(schema), "-o", str(last),
+               "-c", 'model_reasoning_effort="low"']
+        model = os.environ.get("SKILL_OMAKASE_CODEX_KEYWORD_MODEL")
+        if model:
+            cmd += ["-m", model]
+        cmd.append("-")
+        env = dict(os.environ, SKILL_OMAKASE_CHILD="1")
+        done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                              timeout=600, env=env, cwd=tmp, **NO_WINDOW)
+        if done.returncode:
+            raise RuntimeError(f"codex exited {done.returncode}")
+        text = last.read_text(encoding="utf-8") if last.is_file() else ""
+    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+
+
 def command_runner(cmd):
     """SKILL_OMAKASE_KEYWORD_CMD: a command that reads the prompt on stdin and prints the JSON."""
     def run(prompt):
@@ -121,9 +169,16 @@ def default_runner():
     cmd = os.environ.get("SKILL_OMAKASE_KEYWORD_CMD")
     if cmd:
         return command_runner(cmd)
-    if not find_claude():
-        raise Unavailable("claude command not found; set CLAUDE_EXE to its path")
-    return claude_runner
+    # Each host's own command, so keywords use the quota of the agent the user works in: Codex
+    # sets PLUGIN_ROOT for its plugins; Claude Code does not. Either one, when only it is installed.
+    codex = find_codex()
+    if codex and os.environ.get("PLUGIN_ROOT"):
+        return codex_runner
+    if find_claude():
+        return claude_runner
+    if codex:
+        return codex_runner
+    raise Unavailable("neither claude nor codex command found; set CLAUDE_EXE or CODEX_EXE to its path")
 
 
 def batch_prompt(rows):

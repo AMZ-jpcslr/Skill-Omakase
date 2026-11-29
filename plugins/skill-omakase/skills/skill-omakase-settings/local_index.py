@@ -378,6 +378,18 @@ def indexed_path(row,allowed):
     except (OSError,ValueError,RuntimeError):
         return None
 
+JAPANESE=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+
+def untranslated(index=INDEX):
+    """How many indexed skills a Japanese request cannot reach by its own words: their
+    description is not Japanese and no Japanese keywords have been written for them yet
+    (keywords are written in the background after a skill is added, and not at all where no
+    model command is available)."""
+    obj=read_json(index,{})
+    if not isinstance(obj,dict) or obj.get("version") not in READABLE_FORMATS:return 0
+    records,_=catalog(obj,index)
+    return sum(1 for r in records if not r.get("keywords") and not JAPANESE.search(r.get("description","")))
+
 def scored(task,index=INDEX):
     """[(score,row)] of every installed skill sharing evidence with the task, best first."""
     obj=read_json(index,{})
