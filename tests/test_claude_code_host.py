@@ -178,6 +178,17 @@ class ClaudeCodeHost(unittest.TestCase):
         self.assertIn('"summary": "Create README files', txt)
         self.assertNotIn("SKILL.mdをReadで1回開いて", txt)
 
+    def test_japanese_request_searches_first_while_keywords_are_missing(self):
+        # English descriptions without Japanese keywords yet: the agent searches once in English.
+        self.add_indexed_skill()
+        txt = self.context(self.run_hook({}, prompt="取引先に納期の遅れを詫びる連絡を書いて。"))
+        self.assertIn("【先に1回検索する】", txt)
+        self.assertIn("日本語の検索語がまだない", txt)
+        self.assertIn("index find", txt)
+        # An English request reaches English descriptions by its own words.
+        txt = self.context(self.run_hook({}, prompt="Write an apology email to a client about the late delivery."))
+        self.assertNotIn("日本語の検索語がまだない", txt)
+
     def test_child_run_is_silent(self):
         self.assertEqual(self.run_hook({"SKILL_OMAKASE_CHILD": "1"}), {})
 

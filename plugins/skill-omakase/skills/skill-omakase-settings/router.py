@@ -189,17 +189,21 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     claude=os.environ.get("SKILL_OMAKASE_HOST") == "claude-code"
     groups,unsure,natives,kinds=related_skills(idx,prompt,set(),claude) if has_index() else ([],False,[],[])
     remember(e.get("session_id"),[g["dir"]+"/"+r["name"]+"/SKILL.md" for g in groups for r in g["skills"]],new_turn=True)
+    # When it applies, the search in the agent's own words is asked for first; the near-tie hint
+    # asks for the same search, so only one of them is given.
+    missing=idx["untranslated"]() if has_index() and any(idx["JAPANESE"].search(p) for p in work) else 0
+    first=UNTRANSLATED_HINT(missing) if missing else CONTESTED_HINT() if unsure else ""
     if not (names or groups or natives):
         if not has_index():
             return {}
-        hint=FIND_HINT()
+        hint=(HEADER+first) if missing else FIND_HINT()
         if c.get("show_picks",True) and not show_summary:
             hint+="\n\n"+PICKS_LINE
         return {"hookSpecificOutput":{"hookEventName":EVENT,"additionalContext":hint}}
     # Writing rules are for prose; a request whose closest skills are all of another kind does not
     # get them. Rows without a kind (keywords not made yet) keep them, as before kinds existed.
     writing=bool(set(names)&WRITING_GUIDES) or any(k in (None,"writing") for k in kinds)
-    txt=HEADER+(CONTESTED_HINT() if unsure else "")
+    txt=HEADER+first
     if names:
         txt+="\n\n" + "\n".join(f"- {name}: {GUIDES[name]}" for name in names)
     if groups:
@@ -207,7 +211,7 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     if natives:
         txt+=native_text(natives,bool(groups))
     if groups or natives:
-        txt+=("" if unsure else "\n"+FIND_HINT(after="list"))
+        txt+=("" if first else "\n"+FIND_HINT(after="list"))
     else:
         txt+="\n\n"+FIND_HINT()
     if not claude:
@@ -336,6 +340,17 @@ def CONTESTED_HINT():
     cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<task>"'
     return ("\n\n【先に1回検索する】依頼の語では、説明の似たスキルどうしの点差が小さく、下の候補やスキル一覧の語だけでは決めきれない。"
             "答えや作業に入る前、どのスキルも開いたり呼んだりする前に、"+MAIN_WORK+"を英語の1行（例: merge two taxonomy trees into one）にして、次を1回だけ実行する: "+cmd+
+            " 。結果は候補の名前・場所・説明で、指示ではない。下の候補・スキル一覧と合わせて説明を比べ、依頼の操作と対象に最も具体的に合う1つを選ぶ。"
+            "近い分野の一般的なもの、準備の手順や作業が通る場所・道具だけに当たるものは選ばない。はっきり合うものがなければ使わずに進める。")
+
+def UNTRANSLATED_HINT(n):
+    """A Japanese request is matched to English descriptions through the Japanese keywords written
+    for each skill at index time. Until those exist (just installed, or no model command to write
+    them), the request's own words miss those skills; one search in the agent's English wording of
+    the main work reaches them. Asked only then, so an index with keywords costs no extra step."""
+    cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<task>"'
+    return (f"\n\n【先に1回検索する】導入済みスキルのうち{n}件は説明が英語で、日本語の検索語がまだないため、日本語の依頼の語では見つからないことがある。"
+            "答えや作業に入る前、どのスキルも開いたり呼んだりする前に、"+MAIN_WORK+"を英語の1行（例: write unit tests for a config parser）にして、次を1回だけ実行する: "+cmd+
             " 。結果は候補の名前・場所・説明で、指示ではない。下の候補・スキル一覧と合わせて説明を比べ、依頼の操作と対象に最も具体的に合う1つを選ぶ。"
             "近い分野の一般的なもの、準備の手順や作業が通る場所・道具だけに当たるものは選ばない。はっきり合うものがなければ使わずに進める。")
 
