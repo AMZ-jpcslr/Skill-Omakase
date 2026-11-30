@@ -478,7 +478,8 @@ def command(argv):
                 return 2
         prepared_features(with_keywords(one_per_name(records)))
     elif a.sub=="find":
-        result={"candidates":find(a.task)}
+        # Five rows, so each can show its description at the length the hook gives its closest few.
+        result={"candidates":find(a.task,summary_len=320)}
         if any(r.get("kind")=="tool" for r in result["candidates"]):
             # Same rule as the hook's candidates: a skill for one product or format is not the main work's skill.
             result["note"]=("kind が tool の候補は、特定の製品・サービス・アプリ・ファイル形式を扱うためのスキル。"
