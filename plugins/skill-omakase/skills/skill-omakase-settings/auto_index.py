@@ -5,9 +5,15 @@ root) and compares folder times with the last check. Only folders that changed a
 again, so adding, removing or replacing a skill costs about as much as the skill itself.
 A whole walk (unchanged files are still not reread) runs when there is no index yet, when
 the index format changed with a plugin update, when a root was added, and once a day for
-edits the top level does not show. Keywords need the host model and take minutes, so they
-are written by a detached background process, and only for users who once asked for them
-(the keyword file exists). Nothing here reads a request or sends anything.
+edits the top level does not show.
+
+Keywords need the host model and take minutes, so they are written by a detached background
+process. That starts on its own with the first routed prompt after install, so a new install
+gets them without a command, and again for new or changed skills. It can be turned off in the
+settings (`auto-keywords off`) or with SKILL_OMAKASE_NO_AUTO_KEYWORDS=1. While a large run goes
+on, the hook tells the user how far it is (one line the host shows, not added to the agent's
+context). Nothing here reads a request or sends anything; the background job sends each
+skill's name and description excerpt to the user's own claude or codex command.
 """
 import hashlib
 import json
@@ -21,6 +27,8 @@ HERE = Path(__file__).resolve().parent
 SWEEP = 24 * 3600        # whole walk at least this often
 KEYWORD_RETRY = 3600     # a keyword run that did not finish is retried after this
 KEYWORD_UNAVAILABLE = 24 * 3600
+RUN_STALE = 15 * 60      # a run that has not reported for this long is taken as gone
+NOTICE_MIN = 50          # runs this large are shown to the user; a few new skills are not
 MAX_CHANGED = 64         # more changed folders than this: walk the roots whole
 MAX_ENTRIES = 20_000
 
@@ -28,6 +36,38 @@ MAX_ENTRIES = 20_000
 def _paths(L):
     state = L["STATE"]
     return state / "skill-auto.json", state / "skill-auto-keywords.json"
+
+
+def _progress_path(L):
+    return L["STATE"] / "skill-auto-keywords-progress.json"
+
+
+def keywords_allowed(L):
+    """Automatic keywords are on unless turned off in the settings or by the environment."""
+    if os.environ.get("SKILL_OMAKASE_NO_AUTO_KEYWORDS"):
+        return False
+    try:
+        c = json.loads((L["STATE"] / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(c, dict) and c.get("auto_keywords") is False)
+
+
+def _keywords_module():
+    import runpy
+    return runpy.run_path(str(HERE / "keywords.py"))
+
+
+def _running(prog, now):
+    return bool(prog.get("beat")) and now - float(prog["beat"]) < RUN_STALE
+
+
+def _count(n):
+    return f"{int(n):,}"
+
+
+def _minutes(sec):
+    return "1分以内" if sec < 90 else f"約{round(sec / 60)}分"
 
 
 def _load(L, path):
@@ -175,21 +215,83 @@ def check(L, stale=(), now=None):
     code = _keyword_code()
     dirty = stats is not None or st.get("fp") != fp or st.get("kw_code") != code
     st.update(fp=fp, kw_code=code, version=1)
-    # Keywords: only for users who made them once; new or changed skills, or new keyword code.
-    if L["KEYWORDS"].is_file() and not os.environ.get("SKILL_OMAKASE_NO_AUTO_KEYWORDS"):
+    # Keywords: written in the background for new or changed skills, from the first prompt on.
+    if keywords_allowed(L):
+        if st.pop("kw_off", None):
+            st.pop("kw_try", None)  # turned back on: start again now, not after the retry wait
+            dirty = True
         kw = _load(L, kw_path)
+        prog = _load(L, _progress_path(L))
         want = [float(st.get("changed") or 0), code]
         behind = kw.get("done_for") != want
         wait = KEYWORD_UNAVAILABLE if kw.get("unavailable") else KEYWORD_RETRY
         finished_previous = kw.get("done_for") is not None and kw["done_for"] == previous_target
-        if behind and (finished_previous or "kw_try" not in st or now - st["kw_try"] >= wait):
+        if _running(prog, now):
+            done["keywords"] = "running"
+        elif behind and (finished_previous or "kw_try" not in st or now - st["kw_try"] >= wait):
             st["kw_try"] = now
             st["kw_try_for"] = want
             dirty = True
-            done["keywords"] = spawn_keywords(want)
+            first = not L["KEYWORDS"].is_file()
+            host = _keywords_module()["runner_name"]()
+            if host is None:
+                # Neither claude nor codex here: say so once, and look again after a day.
+                L["write_json"](kw_path, {"done_for": None, "finished": now, "unavailable": True,
+                                          "error": "neither claude nor codex command found"})
+                done["keywords"] = "unavailable"
+                if not st.get("kw_told_unavailable"):
+                    st["kw_told_unavailable"] = True
+                    done["notice"] = ("Skill Omakase: 日本語の検索語を作るには claude か codex のコマンドが要りますが、見つかりませんでした。"
+                                      "検索語がなくても使えますが、日本語の依頼では選ぶ前の検索が1回増えます。")
+            else:
+                st.pop("kw_told_unavailable", None)
+                done["keywords"] = spawn_keywords(want)
+                if first and done["keywords"] == "started":
+                    n = len(_load(L, L["INDEX"]).get("records", []))
+                    if n >= NOTICE_MIN:
+                        done["notice"] = (f"Skill Omakase: 日本語の依頼でもスキルを見つけやすくするため、{_count(n)}件のスキルの検索語づくりを裏で始めました。"
+                                          f"終わるまでもそのまま使えます。{host}の利用枠を少し使います"
+                                          "（送るのはスキル名と説明の一部だけで、依頼の内容は送りません）。"
+                                          "止めたいときは Skill Omakase 設定で「検索語の自動作成をオフにして」と頼みます。")
+        if "notice" not in done:
+            done["notice"] = _progress_notice(st, kw, prog, now)
+            if st.get("kw_told") != kw.get("finished") and kw.get("finished") and not _running(prog, now):
+                st["kw_told"] = kw["finished"]
+                dirty = True
+        if not done["notice"]:
+            del done["notice"]
+    elif not st.get("kw_off"):
+        st["kw_off"] = True
+        dirty = True
     if dirty:
         L["write_json"](auto_path, st)
     return done
+
+
+def _progress_notice(st, kw, prog, now):
+    """One line for the user while a large keyword run goes on, and once when it ends."""
+    if _running(prog, now):
+        total, n = int(prog.get("total") or 0), int(prog.get("done") or 0)
+        if total < NOTICE_MIN:
+            return ""
+        line = f"Skill Omakase: 検索語を作成中 {_count(n)}/{_count(total)}件"
+        took = now - float(prog.get("started") or now)
+        if n and took > 0:
+            line += f"（あと{_minutes(took / n * (total - n))}）"
+        return line + "。できた分から選び方に使っています。"
+    if not kw.get("finished") or st.get("kw_told") == kw.get("finished"):
+        return ""
+    if int(kw.get("total") or 0) < NOTICE_MIN:
+        return ""
+    if kw.get("error"):
+        return f"Skill Omakase: 検索語を作れませんでした（{kw['error'][:120]}）。あとでもう一度試します。"
+    written, failed = int(kw.get("keywords_written") or 0), int(kw.get("keywords_failed") or 0)
+    if kw.get("keywords_stopped"):
+        return f"Skill Omakase: 検索語づくりを止めました（{_count(written)}件まで作成済み）。"
+    line = f"Skill Omakase: 検索語ができました（{_count(written)}件）。日本語の依頼でも、追加の検索なしで選べるようになります。"
+    if failed:
+        line += f"作れなかった{_count(failed)}件は、あとで作り直します。"
+    return line
 
 
 def spawn_keywords(want):
@@ -212,19 +314,41 @@ def spawn_keywords(want):
 
 
 def run_keywords(L, want, runner=None):
-    """The background job: keywords for rows without current ones, then the feature cache."""
+    """The background job: keywords for rows without current ones, then the feature cache.
+    How far it is goes to a progress file after each batch, which the hook reads to show the
+    user and to know a run is still going."""
     _, kw_path = _paths(L)
+    prog_path = _progress_path(L)
     records = _load(L, L["INDEX"]).get("records", [])
-    out = {"done_for": None, "finished": time.time()}
+    started = time.time()
+    seen = {"total": 0}
+
+    def beat(done=0, total=None):
+        if total is not None:
+            seen["total"] = total
+        try:
+            L["write_json"](prog_path, {"pid": os.getpid(), "started": started, "beat": time.time(),
+                                        "done": done, "total": seen["total"]})
+        except (OSError, ValueError):
+            pass
+
+    beat()
+    out = {"done_for": None, "started": started}
     try:
-        stats = L["write_keywords"](records, runner=runner)
+        stats = L["write_keywords"](records, runner=runner, progress=beat, stop=lambda: not keywords_allowed(L))
         out.update(stats)
-        if not stats.get("keywords_failed"):
+        if not stats.get("keywords_failed") and not stats.get("keywords_stopped"):
             out["done_for"] = want
     except RuntimeError as err:
         out["unavailable"] = type(err).__name__ == "Unavailable"
         out["error"] = str(err)[:200]
+    out["total"] = seen["total"]
+    out["finished"] = time.time()
     L["write_json"](kw_path, out)
+    try:
+        prog_path.unlink()
+    except OSError:
+        pass
     if out["done_for"]:
         L["prepared_features"](L["with_keywords"](L["one_per_name"](records)))
     return out
@@ -232,10 +356,14 @@ def run_keywords(L, want, runner=None):
 
 def status(L):
     auto_path, kw_path = _paths(L)
-    st, kw = _load(L, auto_path), _load(L, kw_path)
-    return {"last_whole_walk": st.get("swept"), "last_change": st.get("changed"),
-            "keywords_auto": L["KEYWORDS"].is_file() and not os.environ.get("SKILL_OMAKASE_NO_AUTO_KEYWORDS"),
-            "keywords_last_run": {k: kw[k] for k in ("finished", "keywords_written", "keywords_failed", "error") if k in kw}}
+    st, kw, prog = _load(L, auto_path), _load(L, kw_path), _load(L, _progress_path(L))
+    out = {"last_whole_walk": st.get("swept"), "last_change": st.get("changed"),
+           "keywords_auto": keywords_allowed(L),
+           "keywords_last_run": {k: kw[k] for k in ("finished", "keywords_written", "keywords_failed",
+                                                     "keywords_stopped", "error") if k in kw}}
+    if _running(prog, time.time()):
+        out["keywords_running"] = {"done": prog.get("done"), "total": prog.get("total"), "started": prog.get("started")}
+    return out
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 BATCH = 25
 MAX_KEYWORDS = 12
@@ -181,6 +181,19 @@ def default_runner():
     raise Unavailable("neither claude nor codex command found; set CLAUDE_EXE or CODEX_EXE to its path")
 
 
+def runner_name():
+    """Which command default_runner would use, as the user knows it, or None when there is none.
+    Only looks the commands up; nothing is run."""
+    if os.environ.get("SKILL_OMAKASE_KEYWORD_CMD"):
+        return "設定したコマンド"
+    codex = find_codex()
+    if codex and os.environ.get("PLUGIN_ROOT"):
+        return "Codex"
+    if find_claude():
+        return "Claude Code（haiku）"
+    return "Codex" if codex else None
+
+
 def batch_prompt(rows):
     lines = [json.dumps({"id": i, "name": r["name"], "description": r["description"][:400]},
                         ensure_ascii=False) for i, r in enumerate(rows)]
@@ -208,8 +221,12 @@ def ask(rows, runner):
     return got
 
 
-def update(records, saved, runner=None, limit=None, workers=4, batch=BATCH):
-    """Fill keywords for rows that are new or changed. Returns (saved, stats)."""
+def update(records, saved, runner=None, limit=None, workers=4, batch=BATCH, progress=None, stop=None):
+    """Fill keywords for rows that are new or changed. Returns (saved, stats).
+
+    progress(saved, done, total), when given, is called after each batch with the entries so
+    far, so a long run can be saved and shown as it goes. stop(), when given, is asked before
+    each batch; once it returns true the remaining batches are left for a later run."""
     runner = runner or default_runner()
     # Entries written under another request count, or before kinds were asked for, are written again once.
     keep = {r["path"]: saved[r["path"]] for r in records
@@ -220,30 +237,49 @@ def update(records, saved, runner=None, limit=None, workers=4, batch=BATCH):
     if limit is not None:
         todo = todo[:limit]
     chunks = [todo[i:i + batch] for i in range(0, len(todo), batch)]
-    failed = 0
-    # Stop after the first batch if it fails outright, instead of failing every batch quietly.
-    if chunks:
-        first = _safe(ask, chunks[0], runner)
-        if first is None:
-            raise RuntimeError("the first keyword batch failed; nothing was written")
-        chunks_done = [(chunks[0], first)]
-        chunks = chunks[1:]
-    else:
-        chunks_done = []
     stamps = {r["path"]: r.get("stamp") for r in records}
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        results = chunks_done + list(zip(chunks, pool.map(lambda c: _safe(ask, c, runner), chunks)))
-        for chunk, result in results:
-            if result is None:
-                failed += len(chunk)
-                continue
+    counts = {"failed": 0, "stopped": 0, "done": 0}
+
+    def take(chunk, result):
+        counts["done"] += len(chunk)
+        if result is STOPPED:
+            counts["stopped"] += len(chunk)
+        elif result is None:
+            counts["failed"] += len(chunk)
+        else:
             for path, (terms, asks, kind) in result.items():
                 keep[path] = {"stamp": stamps[path], "keywords": terms, "requests": asks,
                               "kind": kind, "asked": ASKED}
-            failed += len(chunk) - len(result)
+            counts["failed"] += len(chunk) - len(result)
+        if progress:
+            progress(keep, counts["done"], len(todo))
+
+    def one(chunk):
+        if stop and stop():
+            return STOPPED
+        return _safe(ask, chunk, runner)
+
+    if progress:
+        progress(keep, 0, len(todo))  # the size of the run is known before the first batch ends
+    # Stop after the first batch if it fails outright, instead of failing every batch quietly.
+    if chunks:
+        first = one(chunks[0])
+        if first is None:
+            raise RuntimeError("the first keyword batch failed; nothing was written")
+        take(chunks[0], first)
+        chunks = chunks[1:]
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        # Results are taken as each batch finishes, so progress moves with the work.
+        futures = {pool.submit(one, c): c for c in chunks}
+        for fut in as_completed(futures):
+            take(futures[fut], fut.result())
     missing = sum(1 for r in records if r["path"] not in keep)
-    return keep, {"keywords_written": len(todo) - failed, "keywords_failed": failed,
+    return keep, {"keywords_written": len(todo) - counts["failed"] - counts["stopped"],
+                  "keywords_failed": counts["failed"], "keywords_stopped": counts["stopped"],
                   "keywords_missing": missing}
+
+
+STOPPED = object()
 
 
 def _safe(fn, *args):

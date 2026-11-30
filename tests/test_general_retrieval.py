@@ -3,6 +3,8 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
+import os
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 CORE = Path(__file__).resolve().parents[1] / "plugins/skill-omakase/skills/skill-omakase-settings"
 INDEX = runpy.run_path(str(CORE / "local_index.py"))
