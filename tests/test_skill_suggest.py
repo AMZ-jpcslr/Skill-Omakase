@@ -6,6 +6,7 @@ import runpy
 import tempfile
 import time
 import unittest
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins/skill-omakase"
 SUGGEST = PLUGIN / "skills/skill-suggest/suggest.py"

@@ -8,7 +8,9 @@ from pathlib import Path
 import re
 import runpy
 import stat
+import sys
 import tempfile
+import time
 import unicodedata
 import zlib
 
@@ -442,14 +444,32 @@ def find(task,limit=5,index=INDEX,min_score=0,ratio=.5,summary_len=180,*,pool=No
                     **({"kind":row["kind"]} if row.get("kind") else {})})
     return out
 
-def write_keywords(records,limit=None,runner=None):
+def write_keywords(records,limit=None,runner=None,progress=None,stop=None,save_every=60):
     """Have the host model write keywords for new or changed skills (keywords.py). Raises
-    RuntimeError (keywords.Unavailable) when there is no way to, with nothing written."""
+    RuntimeError (keywords.Unavailable) when there is no way to, with nothing written.
+    A long run saves what it has at most every `save_every` seconds, so the router uses the
+    keywords already made and an interrupted run keeps them; progress(done,total) follows it."""
     K=runpy.run_path(str(Path(__file__).with_name("keywords.py")))
     old=read_json(KEYWORDS,{})
     saved=old.get("records",{}) if isinstance(old,dict) and old.get("version")==1 else {}
-    saved,stats=K["update"](records,saved,runner=runner,limit=limit)
-    write_json(KEYWORDS,{"version":1,"records":saved})
+    last=[time.monotonic()]
+    def step(keep,done,total):
+        if done<total and time.monotonic()-last[0]>=save_every:
+            try:
+                write_json(KEYWORDS,{"version":1,"records":dict(keep)})
+                last[0]=time.monotonic()
+            except (OSError,ValueError):
+                pass  # the file was busy (Windows); the next batch tries again
+        if progress:
+            progress(done,total)
+    saved,stats=K["update"](records,saved,runner=runner,limit=limit,progress=step,stop=stop)
+    for attempt in range(5):
+        try:
+            write_json(KEYWORDS,{"version":1,"records":saved})
+            break
+        except PermissionError:
+            if attempt==4:raise
+            time.sleep(.2)
     return stats
 
 def command(argv):
@@ -470,7 +490,9 @@ def command(argv):
         records=read_json(INDEX,{}).get("records",[])
         if a.sub=="keywords" or a.keywords:
             try:
-                result.update(write_keywords(records,limit=a.limit))
+                # How far it is, on stderr, so a run of minutes is not silent; stdout stays one JSON line.
+                show=lambda done,total:print(f"keywords {done}/{total}",file=sys.stderr,flush=True)
+                result.update(write_keywords(records,limit=a.limit,progress=show))
             except RuntimeError as err:
                 # Say so plainly; the index itself is still refreshed.
                 result["keywords_error"]=str(err)

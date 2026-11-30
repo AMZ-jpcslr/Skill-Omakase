@@ -6,6 +6,7 @@ import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 CORE = Path(__file__).resolve().parents[1] / "plugins/skill-omakase/skills/skill-omakase-settings"
 

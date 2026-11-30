@@ -8,10 +8,17 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/skill-omakase"
 CORE = PLUGIN / "skills/skill-omakase-settings"
+BLANK = {"all_projects": False, "folderless": False, "projects": []}
+FAKE = ("import json,sys,re,time\n"
+        "ids=[int(x) for x in re.findall(r'\"id\": (\\d+)',sys.stdin.read())]\n"
+        "time.sleep(float(sys.argv[1]) if len(sys.argv)>1 else 0)\n"
+        "print(json.dumps({'skills':[{'id':i,'keywords':['お詫び'],'requests':['お詫びメールを書いて'],'kind':'writing'} for i in ids]}))\n")
 
 
 def write_skill(base, name, description):
@@ -155,8 +162,13 @@ class AutoIndex(unittest.TestCase):
         self.assertEqual(self.A["check"](self.L)["walked"], "whole")
         self.assertIsNone(self.A["check"](self.L)["walked"])
 
-    def test_keywords_are_not_started_without_an_opt_in(self):
+    def test_keywords_are_not_started_when_turned_off(self):
         self.assertNotIn("keywords", self.A["check"](self.L))
+        with patch.dict(os.environ, {"SKILL_OMAKASE_KEYWORD_CMD": "unused"}):
+            os.environ.pop("SKILL_OMAKASE_NO_AUTO_KEYWORDS")
+            (self.state / "settings.json").write_text(json.dumps({**BLANK, "auto_keywords": False}), encoding="utf-8")
+            self.assertNotIn("keywords", self.A["check"](self.L))
+            self.assertFalse(self.A["status"](self.L)["keywords_auto"])
 
     def test_remove_extra_root_by_its_original_spelling_after_removal(self):
         from contextlib import redirect_stdout
@@ -205,7 +217,9 @@ class AutoIndex(unittest.TestCase):
         from unittest.mock import patch
         self.L["write_json"](self.L["KEYWORDS"], {"version": 1, "records": {}})
         check = self.A["check"]
-        with patch.dict(check.__globals__, spawn_keywords=lambda want: "started"):
+        with patch.dict(check.__globals__, spawn_keywords=lambda want: "started"), \
+                patch.dict(os.environ, {"SKILL_OMAKASE_KEYWORD_CMD": "unused"}):
+            os.environ.pop("SKILL_OMAKASE_NO_AUTO_KEYWORDS")
             self.assertEqual(check(self.L, now=10000)["keywords"], "started")
             state, worker = self.A["_paths"](self.L)
             attempted = self.L["read_json"](state, {})
@@ -231,6 +245,7 @@ class AutoIndex(unittest.TestCase):
                         "print(json.dumps({'skills':[{'id':i,'keywords':['お詫び'],'requests':['お詫びメールを書いて']} for i in ids]}))\n",
                         encoding="utf-8")
         os.environ["SKILL_OMAKASE_KEYWORD_CMD"] = f'"{sys.executable}" -I "{fake}"'
+        no_auto = os.environ.pop("SKILL_OMAKASE_NO_AUTO_KEYWORDS", None)
         try:
             self.L["write_json"](self.L["KEYWORDS"], {"version": 1, "records": {}})
             self.assertEqual(self.A["check"](self.L).get("keywords"), "started")
@@ -246,6 +261,130 @@ class AutoIndex(unittest.TestCase):
             self.assertNotIn("keywords", self.A["check"](self.L, now=time.time() + 2 * 3600))
         finally:
             os.environ.pop("SKILL_OMAKASE_KEYWORD_CMD", None)
+            if no_auto is not None:
+                os.environ["SKILL_OMAKASE_NO_AUTO_KEYWORDS"] = no_auto
+
+
+class FirstInstallKeywords(unittest.TestCase):
+    """Keywords start with the first routed prompt after install, with no command, and the user
+    is told that they started, how far they are, and when they are done."""
+
+    setUp = AutoIndex.setUp
+    tearDown = AutoIndex.tearDown
+
+    def env(self, delay=0, **extra):
+        fake = Path(self.tmp.name) / "fake_keywords.py"
+        fake.write_text(FAKE, encoding="utf-8")
+        env = {"SKILL_OMAKASE_KEYWORD_CMD": f'"{sys.executable}" -I "{fake}" {delay}', **extra}
+        # Only these variables are put back afterwards (cleanups run after tearDown, which puts HOME back).
+        saved = {k: os.environ.get(k) for k in (*env, "SKILL_OMAKASE_NO_AUTO_KEYWORDS")}
+        os.environ.update(env)
+        os.environ.pop("SKILL_OMAKASE_NO_AUTO_KEYWORDS", None)
+
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+
+    def wait_done(self):
+        kw_state = self.state / "skill-auto-keywords.json"
+        for _ in range(600):
+            if kw_state.exists():
+                return json.loads(kw_state.read_text(encoding="utf-8"))
+            time.sleep(0.1)
+        self.fail("the keyword run did not finish")
+
+    def test_first_prompt_starts_keywords_and_tells_the_user(self):
+        for i in range(40):
+            write_skill(self.skills, f"more-{i:02d}", f"Handle chore {i}.")
+        self.env()
+        self.assertFalse(self.L["KEYWORDS"].exists())
+        first = self.A["check"](self.L)
+        self.assertEqual(first.get("keywords"), "started")
+        self.assertIn("70件", first["notice"])
+        self.assertIn("検索語の自動作成をオフ", first["notice"])
+        done = self.wait_done()
+        self.assertEqual((done["keywords_written"], done["total"]), (70, 70), done)
+        self.assertEqual(len(json.loads(self.L["KEYWORDS"].read_text(encoding="utf-8"))["records"]), 70)
+        self.assertFalse((self.state / "skill-auto-keywords-progress.json").exists())
+        told = self.A["check"](self.L)
+        self.assertIn("検索語ができました（70件）", told.get("notice", ""))
+        self.assertNotIn("keywords", told)
+        self.assertNotIn("notice", self.A["check"](self.L), "the end is told once")
+
+    def test_a_few_new_skills_are_quiet(self):
+        self.env()
+        self.assertNotIn("notice", self.A["check"](self.L), "30 skills is below the size worth telling")
+        self.wait_done()
+        self.assertNotIn("notice", self.A["check"](self.L))
+
+    def test_progress_is_shown_while_a_run_goes_on(self):
+        self.env()
+        now = time.time()
+        self.L["write_json"](self.L["KEYWORDS"], {"version": 1, "records": {}})
+        self.L["write_json"](self.state / "skill-auto-keywords-progress.json",
+                             {"pid": 1, "started": now - 60, "beat": now - 5, "done": 50, "total": 200})
+        out = self.A["check"](self.L, now=now)
+        self.assertEqual(out.get("keywords"), "running", "a run still reporting is not started twice")
+        self.assertIn("50/200件", out["notice"])
+        self.assertIn("あと約3分", out["notice"])
+        self.assertEqual(self.A["status"](self.L)["keywords_running"]["done"], 50)
+        # A run that stopped reporting long ago is taken as gone and started again.
+        later = self.A["check"](self.L, now=now + 2 * 3600)
+        self.assertEqual(later.get("keywords"), "started")
+        self.wait_done()
+
+    def test_no_model_command_is_told_once(self):
+        self.env()
+        os.environ.pop("SKILL_OMAKASE_KEYWORD_CMD")
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        with patch.dict(os.environ, {"PATH": str(empty), "CLAUDE_EXE": "", "CODEX_EXE": ""}):
+            out = self.A["check"](self.L)
+            self.assertEqual(out.get("keywords"), "unavailable")
+            self.assertIn("claude か codex", out["notice"])
+            again = self.A["check"](self.L, now=time.time() + 2 * 3600)
+            self.assertNotIn("keywords", again, "looked for again only after a day")
+            self.assertNotIn("notice", again)
+
+    def test_turning_off_stops_a_run_between_batches(self):
+        for i in range(170):
+            write_skill(self.skills, f"more-{i:03d}", f"Handle chore {i}.")
+        self.env(delay=0.5)
+        self.A["check"](self.L)
+        prog = self.state / "skill-auto-keywords-progress.json"
+        for _ in range(100):
+            if prog.exists() and json.loads(prog.read_text(encoding="utf-8")).get("done"):
+                break
+            time.sleep(0.05)
+        (self.state / "settings.json").write_text(json.dumps({**BLANK, "auto_keywords": False}), encoding="utf-8")
+        done = self.wait_done()
+        self.assertGreater(done["keywords_stopped"], 0, done)
+        self.assertIsNone(done["done_for"], "a stopped run is not taken as finished")
+        saved = json.loads(self.L["KEYWORDS"].read_text(encoding="utf-8"))["records"]
+        self.assertEqual(len(saved), done["keywords_written"], "what was made before stopping is kept")
+        self.assertNotIn("keywords", self.A["check"](self.L))
+
+
+class KeywordBatches(unittest.TestCase):
+    def test_progress_and_stop(self):
+        K = runpy.run_path(str(CORE / "keywords.py"))
+        rows = [{"path": f"s{i}/SKILL.md", "name": f"s{i}", "description": "d", "stamp": [1]} for i in range(100)]
+        seen, asked = [], []
+
+        def runner(prompt):
+            ids = [json.loads(line)["id"] for line in prompt.splitlines() if line.startswith('{"id"')]
+            asked.append(len(ids))
+            return {"skills": [{"id": i, "keywords": ["語"], "requests": [], "kind": "task"} for i in ids]}
+
+        saved, stats = K["update"](rows, {}, runner=runner, workers=1,
+                                   progress=lambda keep, done, total: seen.append((done, total)),
+                                   stop=lambda: len(asked) >= 2)
+        self.assertEqual(seen, [(0, 100), (25, 100), (50, 100), (75, 100), (100, 100)])
+        self.assertEqual((stats["keywords_written"], stats["keywords_stopped"], len(saved)), (50, 50, 50))
 
 
 class HookBuildsIndex(unittest.TestCase):
@@ -278,6 +417,46 @@ class HookBuildsIndex(unittest.TestCase):
             self.assertNotIn("nihongo", hook())
             write_skill(home / ".agents/skills", "nihongo", "Japanese writing and Japanese proofreading; polish Japanese prose. 日本語の文章を自然に整える。")
             self.assertIn('"name": "nihongo"', hook())
+
+
+class HookTellsTheUser(unittest.TestCase):
+    def test_start_is_a_line_for_the_user_and_settings_turn_it_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, project = Path(tmp) / "home", Path(tmp) / "project"
+            (project / ".git").mkdir(parents=True)
+            fake = Path(tmp) / "fake_keywords.py"
+            fake.write_text(FAKE, encoding="utf-8")
+            for i in range(60):
+                write_skill(home / ".agents/skills", f"chore-{i}", f"Handle chore {i}.")
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("PLUGIN_ROOT", "SKILL_OMAKASE_HOST", "SKILL_OMAKASE_STATE_DIR", "SKILL_OMAKASE_NO_AUTO_KEYWORDS")}
+            env.update(HOME=str(home), USERPROFILE=str(home), CLAUDE_PLUGIN_ROOT=str(PLUGIN),
+                       SKILL_OMAKASE_KEYWORD_CMD=f'"{sys.executable}" -I "{fake}"')
+            router = [sys.executable, "-I", "-B", "-X", "utf8", str(CORE / "router.py")]
+            subprocess.run(router + ["project", "on"], env=env, cwd=project, check=True, capture_output=True, timeout=30)
+
+            def hook():
+                event = json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": str(project),
+                                    "prompt": "取引先へのお詫びメールを書いて。"})
+                r = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(PLUGIN / "hooks/run_hook.py")],
+                                   input=event.encode(), capture_output=True, env=env, cwd=project, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+                return json.loads(r.stdout)
+
+            out = hook()
+            self.assertIn("検索語づくりを裏で始めました", out.get("systemMessage", ""))
+            self.assertNotIn("検索語づくり", json.dumps(out.get("hookSpecificOutput", {}), ensure_ascii=False))
+            state = home / ".skill-omakase/skill-auto-keywords.json"
+            for _ in range(300):
+                if state.exists():
+                    break
+                time.sleep(0.1)
+            self.assertIn("検索語ができました（60件）", hook().get("systemMessage", ""))
+            self.assertNotIn("systemMessage", hook())
+            off = subprocess.run(router + ["auto-keywords", "off"], env=env, cwd=project, check=True,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertIs(json.loads(off.stdout)["auto_keywords"], False)
+            self.assertIn("hookSpecificOutput", hook(), "the saved setting is still a valid settings file")
 
 
 if __name__ == "__main__":

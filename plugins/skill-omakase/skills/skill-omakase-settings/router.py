@@ -22,7 +22,7 @@ TODO_TOOLS = ("TaskCreate", "TodoWrite")
 LIMIT = 262144
 DEFAULT = {"all_projects": False, "folderless": False, "projects": []}
 # Optional display setting; settings files written before it existed stay valid.
-OPTIONAL = {"show_picks": True, "record_gaps": True}
+OPTIONAL = {"show_picks": True, "record_gaps": True, "auto_keywords": True}
 GUIDES = {
     "readme": "READMEが生成物なら生成元を変更し、再生成と通常の検証を行う。依頼外の説明・リンク・設定や公開状態は保つ。",
     "debugging": "小さな入力で再現し、観察結果で原因を確認してから最小限の修正を入れる。修正後に同じ条件で再確認する。",
@@ -153,6 +153,17 @@ def active(kind, root, c):
     return kind=="project" and (c["all_projects"] or root in map(Path,c["projects"]))
 
 def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
+    """The hook's answer, plus one line for the user while the background keyword run needs
+    telling (started, how far it is, done). The line goes to the user, not to the agent."""
+    _NOTICE.clear()
+    out=route(raw,c,scratch_root)
+    if _NOTICE and not os.environ.get("SKILL_OMAKASE_CHILD"):
+        out=dict(out,systemMessage=_NOTICE[-1])
+    return out
+
+_NOTICE=[]
+
+def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     if not (c["projects"] or c["all_projects"] or c["folderless"]) or len(raw)>LIMIT:
         return {}
     e=json.loads(raw)
@@ -561,7 +572,9 @@ def refresh_index(auto,idx,stale=()):
     if os.environ.get("SKILL_OMAKASE_NO_AUTO_INDEX"):
         return
     try:
-        auto["check"](idx,stale)
+        note=auto["check"](idx,stale).get("notice")
+        if note:
+            _NOTICE.append(note)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         pass
 
@@ -600,7 +613,7 @@ def main():
     cmd=p.add_subparsers(dest="cmd",required=True)
     for v in ("hook","stop","status","off"):
         cmd.add_parser(v)
-    for v in ("project","all-projects","folderless","show-picks","record-gaps"):
+    for v in ("project","all-projects","folderless","show-picks","record-gaps","auto-keywords"):
         cmd.add_parser(v).add_argument("flag",choices=("on","off"))
     a=p.parse_args()
     if a.cmd=="hook":
