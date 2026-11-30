@@ -1,12 +1,12 @@
 ---
 name: skill-suggest
-description: Use only when the user asks which skills to add, how to set up their skills (おすすめのスキル), or to check installed skills' descriptions (スキルの健康診断). Read-only; never installs or edits.
+description: Use only when the user asks which skills to add (おすすめのスキル), to check skill descriptions (スキルの健康診断), or about Skill Omakase's usage record (使われ方の記録). Installs nothing.
 ---
 # スキルのおすすめ
 このファイルと同じフォルダの `suggest.py` を使う。Windowsでは `python -I -B -X utf8`、macOS/Linuxでは `python3 -I -B -X utf8` で実行し、スクリプトのパスはこのSKILL.mdの場所から解決する。
 
 ## 使い方の振り返り（既定）
-`suggest.py report` を実行する（期間は `--days 7-180`、既定60日）。Claude Code と Codex がこのPCに残している依頼履歴とセッション記録、Skill Omakase 自身の「合うスキルがなかった作業」の記録を、実行したときだけ読み取り専用で読む。保存も送信もしない。結果のJSONを次の4つに分けて、利用者の言語で短く伝える。
+`suggest.py report` を実行する（期間は `--days 7-180`、既定60日）。Claude Code と Codex がこのPCに残している依頼履歴とセッション記録、Skill Omakase 自身の記録（使われ方の `usage.jsonl` と「合うスキルがなかった作業」の `no-fit.jsonl`）を、実行したときだけ読み取り専用で読む。保存も送信もしない。結果のJSONを次の4つに分けて、利用者の言語で短く伝える。
 
 1. **設定のおすすめ**（`settings`）
    - `named_by_hand`: 毎回名前で呼んでいるスキル。`add_to_description` の語をそのSKILL.mdの description に足すと、名前なしで選ばれやすくなる。
@@ -14,12 +14,23 @@ description: Use only when the user asks which skills to add, how to set up thei
    - `claude_list_budget`: `~/.claude/skills` の説明がClaude Codeのスキル一覧の文字数枠を圧迫している。`unused` のスキルは `move_to`（`~/.agents/skills`）へ移しても Skill Omakase が見つける。
    - `duplicates`: 同じ名前が複数の場所にある。読み込まれるのは1つだけ。
    - `unused`: 期間中に使われず、依頼にも合わなかったスキルの件数。
+   - `used_but_not_offered`: AIが使ったのに Skill Omakase が候補に入れなかったスキル（使われ方の記録から）。`add_to_description` の語をそのSKILL.mdの description に足すと候補に入りやすくなる。語がなければ `router.py index refresh --keywords` を案内する。`installed` が偽なら、索引にないスキル（索引の置き場の外）なので `router.py index add-root` を案内する。
+   - `offered_but_not_used`: 何度も候補に入ったのに一度も使われなかったスキル。説明が広すぎて関係のない依頼に出ている可能性がある。`action` の `router.py doctor --skill <名前>` で確かめ、「スキルの健康診断」の手順で説明の直し案を出す。
+   - `marked_wrong`: 利用者が「外れ」と言ったスキル。`offered_but_not_used` と同じく診断を案内する。
    - `keywords_missing` / `router_off_for_folders` / `index_missing`: 書かれている `action` を案内する。
 2. **足りていない作業**（`gaps`）: 合うスキルがない依頼によく出る語と日数。
 3. **外部スキルのおすすめ**（`public`）: 2に合う公開スキル。名前・合う作業の日数・説明・リンク・配布元（`trust`: official / curated / community）と、`install` にある導入方法を示す。
-4. **合うスキルがなかった作業**（`no_fit`）: 作業の終わりにどのスキルも使われなかった依頼の記録（Skill Omakase が語だけ残したもの）を、作業の種類（`themes`）ごとにまとめたもの。各 `theme` の `terms`（内容の語）・`days`・`requests` を示し、`public` は語の近い公開スキルの候補で、広めに拾っている。各候補の `description` を読み、主な用途がその作業に合うものだけを返す。合うものがなければ、`terms` を英語の短い言い換えと一緒に `find "<語> <英語>"` で1回探し直す。`installed_near` は近い導入済みスキルで、本当に合うなら説明の見直し（「スキルの健康診断」）を、合わなければ外部スキルを勧める。それでも見つからなければ `elsewhere` の案内（skills.sh）をする。記録を止めたい・消したいと言われたら `skill-omakase-settings/router.py record-gaps off` を案内する。
+4. **合うスキルがなかった作業**（`no_fit`）: 作業の終わりにどのスキルも使われなかった依頼の記録（Skill Omakase が語だけ残したもの）を、作業の種類（`themes`）ごとにまとめたもの。各 `theme` の `terms`（内容の語）・`days`・`requests` を示し、`public` は語の近い公開スキルの候補で、広めに拾っている。各候補の `description` を読み、主な用途がその作業に合うものだけを返す。合うものがなければ、`terms` を英語の短い言い換えと一緒に `find "<語> <英語>"` で1回探し直す。`installed_near` は近い導入済みスキルで、本当に合うなら説明の見直し（「スキルの健康診断」）を、合わなければ外部スキルを勧める。それでも見つからなければ `elsewhere` の案内（skills.sh）をする。`make_own` がある作業（3日以上続いた作業）で合う公開スキルもなければ、自分用のスキルを作ることを提案する。作るときの置き場は `make_own.folder/<名前>/SKILL.md`、名前は `name_hint`（ないときは `terms` を英語の短いハイフン区切りにする）。利用者が作ると言ったときだけ、`name` と `description`（最初の1文で何をして何ができあがるか、次に「〜のときに使う」。`terms` の語を入れる）と、利用者に聞いた手順だけの本文で書く。本文の手順は推測で埋めない。書いたら `skill-omakase-settings/router.py index refresh` を実行する。記録を止めたい・消したいと言われたら `skill-omakase-settings/router.py record-gaps off` を案内する。
 
 履歴が少ない（`starter` がある）ときは、そう伝えたうえで、`starter.public` の公式・厳選の未導入スキルを数件紹介し、`find`（作業を言う）や `topics`（分野の一覧）で探せることを案内する。
+
+5. **使われ方のまとめ**（`usage`）: 記録された依頼の件数と結果別の件数（`hit` 候補を使った、`found_by_search` AIが Skill Omakase の検索で見つけて使った、`found_elsewhere` 候補にないスキルを使った、`passed_over` 候補はあったが使わなかった、`no_candidates` 候補もなかった）と `offered_when_used`。1〜2行で伝える。
+
+## 使われ方の記録を見る・送る・「外れ」を伝える
+- 「使われ方の記録を見せて」: `skill-omakase-settings/router.py usage` を実行し、結果別の件数とよく使われたスキルを短く伝える。
+- 「記録を書き出して」「開発者に送りたい」: `router.py usage export` を実行し、書き出したファイルの場所と含まれるもの（`includes`）を伝える。内容の語は既定で含めず、利用者が望んだときだけ `--words` を付ける。送るかどうかと送り先は利用者が決める。こちらからは送らない。
+- 「さっきのスキル選びは外れ（合っていた）」: `router.py usage mark bad`（`good`）。特定のスキルなら `--skill <名前>`。直前に記録された依頼に付き、次の `report` の `marked_wrong` に出る。
+- 記録を止める・消す: `router.py record off`（それまでの記録も消える）。消すだけなら `router.py usage forget`。
 
 ## 特定の作業に合うスキルを探す
 「〜に使えるスキルは？」と聞かれたら `suggest.py find "作業の説明"` を実行する。作業の説明は利用者の言葉を短くまとめ、英語の短い言い換えを添える（例：`find "動画制作 video production"`。「スキル」という語は不要）。ファイルの中身や秘密情報は渡さない。結果は広めの候補なので、各候補の `description` を読み、主な用途が依頼の作業に合うものだけを返す。話題が近いだけ・語が重なるだけのものは外す。合うものがなければ、見つからなかったと伝える。`local`（導入済み）、`builtin_guides`（内蔵ガイド）、`public`（公開候補）を区別して返す。

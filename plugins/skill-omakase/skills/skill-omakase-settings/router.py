@@ -200,7 +200,8 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     refresh_index(read_auto_module(),idx)
     claude=os.environ.get("SKILL_OMAKASE_HOST") == "claude-code"
     groups,unsure,natives,kinds=related_skills(idx,prompt,set(),claude) if has_index() else ([],False,[],[])
-    remember(e.get("session_id"),[g["dir"]+"/"+r["name"]+"/SKILL.md" for g in groups for r in g["skills"]],new_turn=True)
+    remember(e.get("session_id"),[g["dir"]+"/"+r["name"]+"/SKILL.md" for g in groups for r in g["skills"]],new_turn=True,
+             names=[r["name"] for g in groups for r in g["skills"]]+[r["name"] for r in natives],key=turn_key(e.get("prompt")))
     # When it applies, the search in the agent's own words is asked for first; the near-tie hint
     # asks for the same search, so only one of them is given.
     missing=idx["untranslated"]() if has_index() and any(idx["JAPANESE"].search(p) for p in work) else 0
@@ -296,10 +297,13 @@ def settings(path, cmd, flag, cwd):
                 raise ValueError("too many project entries")
             c["projects"].append(str(p))
     elif cmd!="status":
+        # "record" is the short name of record-gaps: one switch for both local records.
+        cmd="record-gaps" if cmd=="record" else cmd
         c[cmd.replace("-","_")]=flag=="on"
         if cmd=="record-gaps" and flag=="off":
             # Turning the record off also removes what was recorded.
             read_gap_module()["forget"]()
+            read_usage_module()["forget"]()
     if cmd!="status":
         save_config(path,c)
     return dict(c,current_scope=kind,current_active=active(kind,root,c),
@@ -497,7 +501,7 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at","last_picks") if k in d}}
+           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_picks") if k in d}}
         tmp=f.with_suffix(".tmp")
         tmp.write_text(json.dumps(d),encoding="utf-8")
         os.replace(tmp,f)
@@ -508,18 +512,28 @@ def save_session(f,d):
     except OSError:
         pass
 
-def remember(session_id,paths,new_turn=False):
+def turn_key(prompt):
+    """A short hash that ties the end-of-turn record to the request this hook routed."""
+    if not isinstance(prompt,str):
+        return None
+    return hashlib.sha256(unicodedata.normalize("NFKC",prompt).strip()[:4000].encode()).hexdigest()[:16]
+
+def remember(session_id,paths,new_turn=False,names=(),key=None):
     """Note the skills listed to the agent. `last_listed` holds every SKILL.md listed for the latest
     request (empty when none came close) and `last_at` when, so a later step can tell a request
-    whose listed skills were all passed over from one where a listed skill was opened."""
+    whose listed skills were all passed over from one where a listed skill was opened.
+    `last_names` are the names offered for it (Claude Code's own list included) and `last_key`
+    which request they were for; the end-of-turn usage record reads both."""
     f,d=session_state(session_id)
     if f is None or not (paths or new_turn):
         return
     d.setdefault("offered",[]).extend(paths)
     if new_turn:
         d["last_listed"],d["last_at"]=list(dict.fromkeys(paths)),int(time.time())
+        d["last_names"],d["last_key"]=list(dict.fromkeys(names))[:30],key
     else:
         d["last_listed"]=list(dict.fromkeys(d.get("last_listed",[])+list(paths)))
+        d["last_names"]=list(dict.fromkeys(d.get("last_names",[])+list(names)))[:30]
     save_session(f,d)
 
 def todo_items(e):
@@ -566,6 +580,8 @@ def todo_response(e):
     if f is not None:
         d["items"]=d.get("items",[])+[key(t) for t in items]
         d["offered"]=list(offered)
+        if "last_names" in d:
+            d["last_names"]=list(dict.fromkeys(d["last_names"]+[r["name"] for x in rows for r in x["candidates"]]))[:30]
         save_session(f,d)
     if not rows:
         return {}
@@ -592,18 +608,31 @@ def refresh_index(auto,idx,stale=()):
 def read_gap_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("gap_log.py")))
 
+def read_usage_module():
+    return runpy.run_path(str(Path(__file__).resolve().with_name("usage_log.py")))
+
 def stop_response(raw,c):
-    """Stop hook: record, on this computer only, a work request no installed skill was used for."""
+    """Stop hook, on this computer only: record which skills were offered and used for the request
+    this turn answered (usage.jsonl), and a work request no installed skill was used for (no-fit.jsonl)."""
     if not c.get("record_gaps",True) or len(raw)>LIMIT or os.environ.get("SKILL_OMAKASE_CHILD") or not has_index():
         return {}
     e=json.loads(raw)
     if not isinstance(e,dict) or e.get("hook_event_name")!="Stop" or not active(*scope(e.get("cwd")),c):
         return {}
-    skip=lambda t:bool(SMALL.fullmatch(t) or OPT_OUT.search(t) or re.match(r"^\s*[@$]?\S*skill-(?:router-settings|suggest)\b",t,re.I))
+    if e.get("stop_hook_active"):
+        return {}
+    skip=lambda t:bool(SMALL.fullmatch(t) or OPT_OUT.search(t) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b|^\s*[@$]?\S*skill-suggest\b",t,re.I))
     host="claude-code" if os.environ.get("SKILL_OMAKASE_HOST")=="claude-code" else "codex"
-    gap=read_gap_module()
+    gap,idx=read_gap_module(),read_index_module()
     note_picks(e,gap)
-    return gap["record"](e,read_index_module(),narrow_pick,skip,host)
+    path=e.get("transcript_path")
+    turn=gap["last_turn"](path,keep_own=True,detail=True) if isinstance(path,str) and path else (None,set(),False)
+    try:
+        _,d=session_state(e.get("session_id"))
+        read_usage_module()["record"](e,turn,d,idx,skip,host,turn_key,gap)
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+        pass
+    return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]))
 
 def note_picks(e,gap):
     """Keep, beside the other per-conversation notes, the skills the last reply said it used and
@@ -635,11 +664,18 @@ def main():
         except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
             print(f"Doctor: {type(err).__name__}",file=sys.stderr)
             return 1
+    if len(sys.argv)>1 and sys.argv[1]=="usage":
+        # The local record of which skills were offered and used: summary, export, feedback, forget.
+        try:
+            return read_usage_module()["command"](sys.argv[2:])
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
+            print(f"Usage: {type(err).__name__}: {err}",file=sys.stderr)
+            return 1
     p=argparse.ArgumentParser(description=__doc__)
     cmd=p.add_subparsers(dest="cmd",required=True)
     for v in ("hook","stop","status","off"):
         cmd.add_parser(v)
-    for v in ("project","all-projects","folderless","show-picks","record-gaps","auto-keywords"):
+    for v in ("project","all-projects","folderless","show-picks","record-gaps","record","auto-keywords"):
         cmd.add_parser(v).add_argument("flag",choices=("on","off"))
     a=p.parse_args()
     if a.cmd=="hook":

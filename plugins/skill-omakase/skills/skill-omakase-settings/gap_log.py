@@ -85,6 +85,18 @@ def _tool_calls(node):
             stack.extend(x)
 
 
+# The agent running Skill Omakase's own search (router.py index find), in either host's log format.
+SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b")
+
+
+def _searched(o):
+    for call in _tool_calls(o):
+        args = call.get("input") or call.get("arguments") or call.get("action") or ""
+        if SEARCHED.search(args if isinstance(args, str) else json.dumps(args)):
+            return True
+    return False
+
+
 def _opened(o):
     """Skill names one transcript record opened: the Skill tool, or a SKILL.md path in any tool call."""
     found = set()
@@ -97,13 +109,13 @@ def _opened(o):
     return found
 
 
-def last_turn(path):
+def last_turn(path, keep_own=False, detail=False):
     """(request text or None, skills opened after it) from the end of a Claude Code or Codex
     transcript. None when the last turn did not start with the user's own words (a slash
     command, a notification) or is not in the part read."""
     p = Path(path)
     if not plain_file(p):
-        return None, set()
+        return (None, set(), False) if detail else (None, set())
     with p.open("rb") as f:
         f.seek(0, 2)
         size = f.tell()
@@ -111,7 +123,7 @@ def last_turn(path):
         if size > TAIL_BYTES:
             f.readline()
         lines = f.read().splitlines()
-    prompt, opened = None, set()
+    prompt, opened, searched = None, set(), False
     for raw in lines:
         if not raw.strip():
             continue
@@ -133,10 +145,12 @@ def last_turn(path):
         if start is not None:
             # A slash command or a host notice starts a turn that is not a request in words.
             prompt = None if start.lstrip().startswith("<") else start
-            opened = set()
+            opened, searched = set(), False
             continue
         opened |= _opened(o)
-    return prompt, opened - OWN
+        searched = searched or _searched(o)
+    opened = opened if keep_own else opened - OWN
+    return (prompt, opened, searched) if detail else (prompt, opened)
 
 
 
@@ -314,15 +328,16 @@ def _notice(entry, today):
     return None
 
 
-def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today=None):
+def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today=None, turn=None):
     """Stop hook: append the last request when no skill was used for it. Returns the hook
-    output: {} or a one-line notice for the user."""
+    output: {} or a one-line notice for the user. `turn` is last_turn's result when the
+    caller has already read the transcript."""
     if event.get("stop_hook_active"):
         return {}
     path = event.get("transcript_path")
     if not isinstance(path, str) or not path:
         return {}
-    prompt, opened = last_turn(path)
+    prompt, opened = turn if turn is not None else last_turn(path)
     if prompt is None or opened:
         return {}
     clean = unicodedata.normalize("NFKC", prompt).strip()
