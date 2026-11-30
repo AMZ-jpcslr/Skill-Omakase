@@ -139,6 +139,73 @@ def last_turn(path):
     return prompt, opened - OWN
 
 
+
+# The one line the agent ends a reply with (router.py PICKS_LINE): the skills it used, each with
+# the part of the request it was used for in brackets. Read back so a later step (a usage record,
+# a suggestion) can see what was picked and why without asking the agent again.
+PICKS = re.compile(r"^[\s>*_`-]*Skill Omakase:\s*(.+?)[\s*_`]*$", re.M)
+PICK = re.compile(r"\s*`?([a-z0-9][a-z0-9_.:-]{0,120})`?\s*(?:[（(]([^（）()]{0,120})[）)])?\s*(?:[、,，]|$)", re.I)
+NONE = re.compile(r"(?:該当なし|none)[。.]?", re.I)
+
+
+def picks(text):
+    """[{"skill", "reason", "guide"}] from the last `Skill Omakase: …` line of a reply; [] when the
+    line says none was used, None when the reply has no such line."""
+    if not isinstance(text, str):
+        return None
+    found = PICKS.findall(text)
+    if not found:
+        return None
+    body = found[-1].strip()
+    if NONE.fullmatch(body):
+        return []
+    out, pos = [], 0
+    while pos < len(body):
+        m = PICK.match(body, pos)
+        if not m or m.end() == pos:
+            break
+        reason = (m.group(2) or "").strip()
+        guide = bool(re.match(r"(?:ガイド|guide)\b", reason, re.I))
+        reason = re.sub(r"^(?:ガイド|guide)\s*[:：]?\s*", "", reason, flags=re.I) if guide else reason
+        out.append({"skill": m.group(1).split(":")[-1], "reason": reason, "guide": guide})
+        pos = m.end()
+    return out
+
+
+def last_reply(event):
+    """The agent's last reply of the turn: the Stop event's own field when the host gives it
+    (Claude Code and Codex do), else the end of the transcript."""
+    text = event.get("last_assistant_message")
+    if isinstance(text, str) and text.strip():
+        return text
+    path = event.get("transcript_path")
+    p = Path(path) if isinstance(path, str) and path else None
+    if p is None or not plain_file(p):
+        return None
+    with p.open("rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - TAIL_BYTES))
+        lines = f.read().splitlines()
+    for raw in reversed(lines):
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        payload = o.get("payload") if isinstance(o.get("payload"), dict) else {}
+        if o.get("type") == "assistant":
+            text = _text((o.get("message") or {}).get("content"))
+        elif payload.get("type") == "agent_message":
+            text = payload.get("message")                          # Codex
+        elif payload.get("type") == "message" and payload.get("role") == "assistant":
+            text = "\n".join(c.get("text", "") for c in payload.get("content") or [] if isinstance(c, dict))
+        else:
+            continue
+        if isinstance(text, str) and text.strip():
+            return text
+    return None
+
 def read_entries(today=None):
     today = today or date.today()
     since = (today - timedelta(days=KEEP_DAYS)).isoformat()

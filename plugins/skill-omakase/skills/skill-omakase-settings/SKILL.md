@@ -9,7 +9,7 @@ disable-model-invocation: true
 - このプロジェクトだけを有効/無効: `router.py project on` / `router.py project off`。対象は現在のチャットの作業フォルダそのもの。親のGitルート・別フォルダは登録しない。別フォルダで有効にするなら、そのフォルダのチャットで操作する。結果の `current_project` と `current_project_enabled` を確認する。全プロジェクトがオンなら個別解除後も全体の対象になることを伝える。
 - 全プロジェクトを有効/無効: `router.py all-projects on` / `router.py all-projects off`
 - フォルダなしを有効/無効: `router.py folderless on` / `router.py folderless off`
-- 返答の最後に使ったスキルを1行で出す表示（`Skill Omakase: …`）をオン/オフ: `router.py show-picks on` / `router.py show-picks off`。初期状態はオン。`router.py off` をしても、この設定は保たれる。
+- 返答の最後に使ったスキルを、依頼のどの作業に使ったかの一言つきで1行に出す表示（`Skill Omakase: pdf（請求書PDFの表の抜き出し）`）をオン/オフ: `router.py show-picks on` / `router.py show-picks off`。初期状態はオン。`router.py off` をしても、この設定は保たれる。
 - 合うスキルがなかった作業の記録をオン/オフ: `router.py record-gaps on` / `router.py record-gaps off`。初期状態はオン。自動選択がオンのフォルダで、どのスキルも使わずに終えた作業の依頼について、日付と内容の語だけを `no-fit.jsonl`（設定の隣）に残し、skill-suggest のおすすめに使う。依頼の本文は残さず、PCの外へは送らない。オフにするとそれまでの記録も消える。`router.py off` をしても、この設定は保たれる。
 - 検索語の自動作成をオン/オフ: `router.py auto-keywords on` / `router.py auto-keywords off`（下の「導入済みスキルの索引」を参照）。
 - すべてを無効: `router.py off`。個別登録も削除する。「両モードだけオフ」なら個別にオフにする。
