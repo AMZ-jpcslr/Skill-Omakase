@@ -10,7 +10,9 @@ disable-model-invocation: true
 - 全プロジェクトを有効/無効: `router.py all-projects on` / `router.py all-projects off`
 - フォルダなしを有効/無効: `router.py folderless on` / `router.py folderless off`
 - 返答の最後に使ったスキルを1行で出す表示（`Skill Omakase: …`）をオン/オフ: `router.py show-picks on` / `router.py show-picks off`。初期状態はオン。`router.py off` をしても、この設定は保たれる。
-- 合うスキルがなかった作業の記録をオン/オフ: `router.py record-gaps on` / `router.py record-gaps off`。初期状態はオン。自動選択がオンのフォルダで、どのスキルも使わずに終えた作業の依頼について、日付と内容の語だけを `no-fit.jsonl`（設定の隣）に残し、skill-suggest のおすすめに使う。依頼の本文は残さず、PCの外へは送らない。オフにするとそれまでの記録も消える。`router.py off` をしても、この設定は保たれる。
+- 使われ方の記録をオン/オフ: `router.py record on` / `router.py record off`（`record-gaps` と同じ）。初期状態はオン。自動選択がオンのフォルダで、作業の依頼ごとに、日付・Claude CodeかCodexか・渡した候補の名前・実際に開いたスキルの名前・結果（候補を使った／自分で検索して使った／候補にないスキルを使った／使わなかった）・内容の語を `usage.jsonl` に、どのスキルも使わなかった依頼の日付と語を `no-fit.jsonl` に残す（どちらも設定の隣）。skill-suggest のおすすめに使う。依頼の本文は残さず、PCの外へは送らない。オフにするとそれまでの記録も消える。`router.py off` をしても、この設定は保たれる。
+- 記録の確認と共有: 「使われ方の記録を見せて」には `router.py usage`（`--days 1-180`、既定60日）。結果別の件数、`offered_when_used`（使ったスキルを Skill Omakase が渡していた割合）、スキルごとの `offered`・`used`・`used_when_offered`・`used_not_offered`・`marked_bad` を短く伝える。「記録を書き出して」「開発者に送りたい」には `router.py usage export` を実行し、`file` の場所と含まれるもの（`includes`）を伝える。内容の語は既定で含めない。利用者が語も含めると言ったときだけ `--words` を付ける。スキル名に人に見せたくないものがあれば、送る前にファイルを確かめるよう添える。ファイルはこのPCに書くだけで、送るのは利用者自身。
+- 「さっきのスキル選びは外れ／合っていた」と言われたら `router.py usage mark bad` / `router.py usage mark good`。特定のスキルのことなら `--skill <名前>` を付ける。直前に記録された依頼に付く。記録がない（`error: nothing_recorded`）ときはそう伝える。記録を消したいだけなら `router.py usage forget`。
 - すべてを無効: `router.py off`。個別登録も削除する。「両モードだけオフ」なら個別にオフにする。
 設定の変更は利用者が明示したときだけ行い、曖昧なら状態を返すか確認する。設定の反映とフックの信頼は別。レビューを回避しない。スクリプトが失敗したら設定が変わったと言わない。確認は処理結果に従い、依頼やファイルをこのスクリプトに渡さない。
 

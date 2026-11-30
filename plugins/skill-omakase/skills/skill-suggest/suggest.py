@@ -671,7 +671,66 @@ def analyse(days=60, today=None, include_public=True):
     no_fit = recorded_no_fit(L, records, names, since.date(), include_public)
     if no_fit:
         report["no_fit"] = no_fit
+    usage = recorded_usage(L, records, since.date(), stop)
+    if usage:
+        report["usage"] = usage["summary"]
+        settings[:0] = usage["settings"]
     return report
+
+
+# A skill offered this often in the period without being used when offered draws requests it
+# does not serve: its description is worth a look (doctor). Below this, chance explains it.
+PASSED_OVER_MIN = 5
+
+
+def recorded_usage(L, records, since, stop):
+    """Settings suggestions from Skill Omakase's own record of what it offered and what the
+    agent used (usage.jsonl, written by the Stop hook: dates, skill names, single words)."""
+    U = runpy.run_path(str(CORE / "usage_log.py"))
+    entries, marks = U["read_all"]()
+    entries = [e for e in entries if e["d"] >= since.isoformat()]
+    marks = [m for m in marks if m["d"] >= since.isoformat()]
+    if not entries:
+        return None
+    summary = U["summarize"](entries, marks)
+    by_name = {r["name"]: r for r in records}
+    out = []
+    # 1. Used, but not among the offered: the router missed it. Words of those requests that its
+    #    name, description and keywords lack are the ones to add, as for skills named by hand.
+    missed = defaultdict(list)
+    for e in entries:
+        for n in set(e["u"]) - set(e["o"]) - OWN:
+            missed[n].append(e)
+    for n, es in sorted(missed.items(), key=lambda kv: (-len({e["d"] for e in kv[1]}), kv[0])):
+        if len({e["d"] for e in es}) < 2:
+            continue
+        row = by_name.get(n) or {}
+        have = norm(" ".join([n, row.get("description", ""), " ".join(row.get("keywords", []))]))
+        counts = Counter(w for e in es for w in set(e["w"]) if w not in stop and w not in have)
+        out.append({"kind": "used_but_not_offered", "skill": n, "days": len({e["d"] for e in es}),
+                    "requests": len(es), "named_by_hand": sum(n in e["n"] for e in es),
+                    "add_to_description": [w for w, c in counts.most_common(8) if c >= 2][:5],
+                    "path": row.get("path"), "installed": bool(row)})
+        if len(out) >= 10:
+            break
+    stats = {r["skill"]: r for r in summary["skills"]}
+    # 2. Offered again and again, never used when offered.
+    for n, r in sorted(stats.items(), key=lambda kv: -kv[1].get("offered", 0)):
+        if n in OWN or r.get("offered", 0) < PASSED_OVER_MIN or r.get("used_when_offered", 0):
+            continue
+        out.append({"kind": "offered_but_not_used", "skill": n, "offered": r["offered"],
+                    "action": f"router.py doctor --skill {n}" if n in by_name else None})
+    # 3. The user said the pick was wrong.
+    for n, r in sorted(stats.items(), key=lambda kv: -kv[1].get("marked_bad", 0)):
+        if r.get("marked_bad", 0) and n not in OWN:
+            out.append({"kind": "marked_wrong", "skill": n, "times": r["marked_bad"],
+                        "marked_good": r.get("marked_good", 0),
+                        "action": f"router.py doctor --skill {n}" if n in by_name else None})
+    summary["skills"] = summary["skills"][:10]
+    return {"summary": summary, "settings": out}
+
+
+MAKE_OWN_DAYS = 3
 
 
 def recorded_no_fit(L, records, names, since, include_public=True):
@@ -695,6 +754,11 @@ def recorded_no_fit(L, records, names, since, include_public=True):
         t["installed_near"] = [r["name"] for r in (near_local(query, 8, 0.5) if near_local else [])
                                if r["source"] == "local"][:3]
         t["public"] = [public_row(r, sources) for r in (near_public(query, 5, 0.5) if near_public else [])]
+        if t["days"] >= MAKE_OWN_DAYS:
+            # Work that keeps coming back can get a skill of its own when no public one fits.
+            latin = [w for w in t["terms"] if re.fullmatch(r"[a-z][a-z0-9-]+", w)][:3]
+            t["make_own"] = {"folder": (HOME / ".agents" / "skills").as_posix(),
+                             "name_hint": "-".join(latin) if latin else None}
     return {"recorded": len(entries), "days": len({e["d"] for e in entries}), "themes": themes,
             "elsewhere": elsewhere(names)}
 
