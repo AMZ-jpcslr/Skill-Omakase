@@ -19,7 +19,9 @@ ROUTER = runpy.run_path(str(SETTINGS / "router.py"))
 
 class PicksLine(unittest.TestCase):
     def test_line_asks_for_a_short_reason_per_skill(self):
-        line = ROUTER["PICKS_LINE"]
+        line = ROUTER["PICKS_LINE"]()
+        self.assertIn("pdf (tables from the invoice PDF)", ROUTER["PICKS_LINE"](False))
+        self.assertNotIn("該当なし", ROUTER["PICKS_LINE"](False))
         self.assertIn("括弧で短く添える", line)
         self.assertIn("依頼に出てくる対象と作業で書き", line)
         self.assertNotIn("理由や説明は付けない。", line.replace("括弧の中のほかに理由や説明は付けない。", ""))
