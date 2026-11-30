@@ -178,6 +178,7 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     if not clean or SMALL.fullmatch(clean) or OPT_OUT.search(clean) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b",clean,re.I):
         return {}
     work=idx["OPEN"]["work_clauses"](prompt)
+    ja=bool(idx["JAPANESE"].search(prompt))
     # Built-in guides are short notes on how to do a kind of work (debugging, a regression test);
     # they name no installed skill. Which installed skill fits is left to the search below and the
     # agent, which reads the request: no rule on the request's words picks one.
@@ -199,7 +200,7 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
             return {}
         hint=(HEADER+first) if missing else FIND_HINT()
         if c.get("show_picks",True) and not show_summary:
-            hint+="\n\n"+PICKS_LINE
+            hint+="\n\n"+PICKS_LINE(ja)
         return {"hookSpecificOutput":{"hookEventName":EVENT,"additionalContext":hint}}
     # Writing rules are for prose; a request whose closest skills are all of another kind does not
     # get them. Rows without a kind (keywords not made yet) keep them, as before kinds existed.
@@ -233,7 +234,7 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     else:
         decision_protocol += "最終返答にはこのログを繰り返さない。"
         if c.get("show_picks",True):
-            decision_protocol += "ただし、次の1行は最終返答に書く。"+PICKS_LINE
+            decision_protocol += "ただし、次の1行は最終返答に書く。"+PICKS_LINE(ja)
     if claude:
         # Claude Code has no separate progress-message channel, so a written log leaks into the answer.
         # Candidate use is evidenced by the tool record (SKILL.md reads), not by a self-report.
@@ -261,8 +262,8 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
             decision_protocol += ("最終返答の末尾に、各候補の採否と理由、実際に読んだファイルを1行ずつ書く。"
                                   "未確認を実行済みとしない。依頼の本文・秘密情報は転載しない。")
         elif c.get("show_picks",True):
-            decision_protocol += ("候補の採否の理由・見送った候補・この作業情報には返答で触れない。"
-                                  "返答は依頼された内容と形式に、次の1行だけを加える。"+PICKS_LINE)
+            decision_protocol += ("見送った候補とその理由・この作業情報には返答で触れない。"
+                                  "返答は依頼された内容と形式に、次の1行だけを加える。"+PICKS_LINE(ja))
         else:
             decision_protocol += ("候補の採否・判断理由・この作業情報には返答で触れない。"
                                   "返答は依頼された内容と形式だけにする。")
@@ -298,11 +299,21 @@ def settings(path, cmd, flag, cwd):
                 current_project=str(root) if root is not None else None,
                 current_project_enabled=kind=="project" and root in map(Path,c["projects"]))
 
-# One line at the end of the chat reply, so the user can see that the router ran and what it led to.
-PICKS_LINE=("【Skill Omakaseの表示】返答の最後に1行だけ、`Skill Omakase: ` に続けて、このターンで実際に使ったスキルの名前を読点で区切って書く。"
-            "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（名前の後に「（ガイド）」を付ける）。"
-            "開いたが合わずに従わなかったもの、開いていない候補は書かない。使ったものがなければ `Skill Omakase: 該当なし`（返答が日本語以外なら `Skill Omakase: none`）と書く。"
-            "理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
+# One line at the end of the chat reply, so the user can see that the router ran, what it led to
+# and, in brackets after each name, which part of the request that skill was used for: a skill
+# picked for the wrong part is then visible at a glance. The agent writes it with the reply, so it
+# adds no wait. The bracket follows the request's language; the instructions here are Japanese, so
+# an English request gets an English example and says so.
+def PICKS_LINE(japanese=True):
+    example=("`Skill Omakase: pdf（請求書PDFの表の抜き出し）、xlsx（月別の集計表）`" if japanese else
+             "`Skill Omakase: pdf (tables from the invoice PDF), xlsx (monthly summary sheet)`。依頼が英語なので、括弧の中は英語で書き、半角括弧を使う")
+    none="`Skill Omakase: 該当なし`（返答が日本語以外なら `Skill Omakase: none`）" if japanese else "`Skill Omakase: none`"
+    return ("【Skill Omakaseの表示】返答の最後に1行だけ、`Skill Omakase: ` に続けて、このターンで実際に使ったスキルの名前を読点で区切って書き、"
+            "各名前の直後に、そのスキルを依頼のどの作業に使ったかを括弧で短く添える（20字以内。例: "+example+"）。"
+            "括弧の中は依頼に出てくる対象と作業で書き、スキルの説明の言い換えや依頼にない作業は書かない。"
+            "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（括弧の中を「"+("ガイド: " if japanese else "guide: ")+"」で始める）。"
+            "開いたが合わずに従わなかったもの、開いていない候補は書かない。使ったものがなければ "+none+" と書く。"
+            "括弧の中のほかに理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
             "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。"
             "依頼が返答を本文だけに限ったとき（「本文だけ」「説明不要」など）や、機械で読む形式（JSONだけなど）を指定したときは書かない。")
 
@@ -479,7 +490,7 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key") if k in d}}
+           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_picks") if k in d}}
         tmp=f.with_suffix(".tmp")
         tmp.write_text(json.dumps(d),encoding="utf-8")
         os.replace(tmp,f)
@@ -600,6 +611,7 @@ def stop_response(raw,c):
     skip=lambda t:bool(SMALL.fullmatch(t) or OPT_OUT.search(t) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b|^\s*[@$]?\S*skill-suggest\b",t,re.I))
     host="claude-code" if os.environ.get("SKILL_OMAKASE_HOST")=="claude-code" else "codex"
     gap,idx=read_gap_module(),read_index_module()
+    note_picks(e,gap)
     path=e.get("transcript_path")
     turn=gap["last_turn"](path,keep_own=True,detail=True) if isinstance(path,str) and path else (None,set(),False)
     try:
@@ -608,6 +620,19 @@ def stop_response(raw,c):
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         pass
     return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]))
+
+def note_picks(e,gap):
+    """Keep, beside the other per-conversation notes, the skills the last reply said it used and
+    the part of the request each was used for (`last_picks`), for a later step to read."""
+    try:
+        got=gap["picks"](gap["last_reply"](e))
+    except (OSError,ValueError,TypeError,KeyError):
+        return
+    f,d=session_state(e.get("session_id"))
+    if f is None or got is None:
+        return
+    d["last_picks"]={"at":int(time.time()),"picks":got[:8]}
+    save_session(f,d)
 
 def read_index_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("local_index.py")))
