@@ -260,7 +260,7 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
             decision_protocol += ("最終返答の末尾に、各候補の採否と理由、実際に読んだファイルを1行ずつ書く。"
                                   "未確認を実行済みとしない。依頼の本文・秘密情報は転載しない。")
         elif c.get("show_picks",True):
-            decision_protocol += ("候補の採否の理由・見送った候補・この作業情報には返答で触れない。"
+            decision_protocol += ("見送った候補とその理由・この作業情報には返答で触れない。"
                                   "返答は依頼された内容と形式に、次の1行だけを加える。"+PICKS_LINE)
         else:
             decision_protocol += ("候補の採否・判断理由・この作業情報には返答で触れない。"
@@ -295,10 +295,12 @@ def settings(path, cmd, flag, cwd):
                 current_project_enabled=kind=="project" and root in map(Path,c["projects"]))
 
 # One line at the end of the chat reply, so the user can see that the router ran and what it led to.
-PICKS_LINE=("【Skill Omakaseの表示】返答の最後に1行だけ、`Skill Omakase: ` に続けて、このターンで実際に使ったスキルの名前を読点で区切って書く。"
-            "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（名前の後に「（ガイド）」を付ける）。"
+PICKS_LINE=("【Skill Omakaseの表示】返答の最後に1行だけ、`Skill Omakase: ` に続けて、このターンで実際に使ったスキルの名前を読点で区切って書き、"
+            "各名前の直後に、そのスキルを依頼のどの作業に使ったかを括弧で短く添える（20字以内。例: `Skill Omakase: pdf（請求書PDFの表の抜き出し）、xlsx（月別の集計表）`）。"
+            "括弧の中は依頼に出てくる対象と作業で書き、スキルの説明の言い換えや依頼にない作業は書かない。"
+            "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（括弧の中を「ガイド: 」で始める）。"
             "開いたが合わずに従わなかったもの、開いていない候補は書かない。使ったものがなければ `Skill Omakase: 該当なし`（返答が日本語以外なら `Skill Omakase: none`）と書く。"
-            "理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
+            "返答が日本語以外なら、括弧の中も返答の言語で書き、半角括弧を使う。括弧の中のほかに理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
             "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。"
             "依頼が返答を本文だけに限ったとき（「本文だけ」「説明不要」など）や、機械で読む形式（JSONだけなど）を指定したときは書かない。")
 
@@ -475,7 +477,7 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at") if k in d}}
+           **{k:d[k] for k in ("last_listed","last_at","last_picks") if k in d}}
         tmp=f.with_suffix(".tmp")
         tmp.write_text(json.dumps(d),encoding="utf-8")
         os.replace(tmp,f)
@@ -577,7 +579,22 @@ def stop_response(raw,c):
         return {}
     skip=lambda t:bool(SMALL.fullmatch(t) or OPT_OUT.search(t) or re.match(r"^\s*[@$]?\S*skill-(?:router-settings|suggest)\b",t,re.I))
     host="claude-code" if os.environ.get("SKILL_OMAKASE_HOST")=="claude-code" else "codex"
-    return read_gap_module()["record"](e,read_index_module(),narrow_pick,skip,host)
+    gap=read_gap_module()
+    note_picks(e,gap)
+    return gap["record"](e,read_index_module(),narrow_pick,skip,host)
+
+def note_picks(e,gap):
+    """Keep, beside the other per-conversation notes, the skills the last reply said it used and
+    the part of the request each was used for (`last_picks`), for a later step to read."""
+    try:
+        got=gap["picks"](gap["last_reply"](e))
+    except (OSError,ValueError,TypeError,KeyError):
+        return
+    f,d=session_state(e.get("session_id"))
+    if f is None or got is None:
+        return
+    d["last_picks"]={"at":int(time.time()),"picks":got[:8]}
+    save_session(f,d)
 
 def read_index_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("local_index.py")))
