@@ -4,6 +4,8 @@ from pathlib import Path
 import runpy
 import unittest
 from unittest import mock
+import os
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/skill-omakase"

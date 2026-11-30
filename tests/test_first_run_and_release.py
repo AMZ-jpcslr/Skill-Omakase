@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "plugins/skill-omakase/skills/skill-omakase-settings"
@@ -26,6 +27,7 @@ class RenamedFromSkillRouter(unittest.TestCase):
         (self.project / ".git").mkdir(parents=True)
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("SKILL_OMAKASE_", "SKILL_ROUTER_"))}
+        self.env["SKILL_OMAKASE_NO_AUTO_KEYWORDS"] = "1"
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home))
 
     def tearDown(self):

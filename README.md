@@ -89,16 +89,16 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
 設定・索引・検索語・記録はそのまま引き継がれます。新しい版を最初に使ったときに `~/.skill-router-beta/` が `~/.skill-omakase/` に移ります。`SKILL_ROUTER_` で始まる環境変数も、そのまま読みます。
 
-### 検索語を作る（初回に1回）
+### 検索語は自動で作られます
 
-日本語の依頼でも合うスキルを見つけやすくするため、スキルごとの検索語をClaude（haiku）で作ります。送るのはスキル名と説明の一部だけで、依頼の内容は送りません。数分かかり、少し利用料がかかります。Claude Codeのコマンド（`claude`）が必要です。
+日本語の依頼でも合うスキルを見つけやすくするため、スキルごとの日本語の検索語を作ります。導入後、自動選択をオンにしたフォルダで最初に依頼したときに、裏で自動的に作り始めます。コマンドを打つ必要はなく、作っている間もそのまま使えます。
 
-```powershell
-$r = (Get-ChildItem "$env:USERPROFILE\.claude\plugins", "$env:USERPROFILE\.codex\plugins" -Recurse -Filter router.py -ErrorAction SilentlyContinue | Where-Object FullName -like "*skill-omakase-settings*" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-python $r index refresh --keywords
-```
+- 進み具合は、依頼のたびに1行で表示されます（例：`Skill Omakase: 検索語を作成中 840/1,939件（あと約9分）`）。できた分から選び方に使い、終わると1回だけ知らせます。
+- 作るのは、使っているほうのコマンドです。Claude Codeでは `claude`（haiku）、Codexでは `codex exec`（読み取り専用）を使います。送るのはスキル名と説明の一部だけで、依頼の内容は送りません。
+- 利用枠を少し使います。スキルが2,000件ほどあると、終わるまで20分前後かかります。2回目からは、追加・変更されたスキルの分だけを作ります。
+- 止めたいときは、Skill Omakase 設定で「検索語の自動作成をオフにして」と頼みます（`router.py auto-keywords off`）。作っている途中でも止まり、それまでに作った分は残ります。
 
-設定・索引・検索語はClaude CodeとCodexで共通（`~/.skill-omakase/`）なので、1回で両方に効きます。この操作は初回だけです。以降はスキルを追加・変更・削除しても、プラグインを更新しても、次の依頼のときに索引が自動で追従し、新しいスキルの検索語も裏で作られます。
+設定・索引・検索語はClaude CodeとCodexで共通（`~/.skill-omakase/`）なので、1回作れば両方に効きます。スキルを追加・変更・削除しても、プラグインを更新しても、次の依頼のときに索引が自動で追従します。
 
 ## 2. 初回セットアップ
 
@@ -130,6 +130,7 @@ Skill OmakaseはREADME用のガイドを渡し、導入済みスキルに推敲�
 | 状態を教えて／全部オフ | 現在の設定を表示／すべての自動選択をオフにして個別登録を解除 |
 | 索引を更新して | 導入済みスキルの追加・変更・削除をすぐ反映（通常は次の依頼で自動反映） |
 | 使ったスキルの表示をオフ／オン | 返答の最後の `Skill Omakase:` の1行を出さない／出す（初期状態はオン） |
+| 検索語の自動作成をオフ／オン | 日本語の検索語を裏で作るのを止める／再開する（初期状態はオン） |
 
 ## 5. 機能
 

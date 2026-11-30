@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+os.environ.setdefault("SKILL_OMAKASE_NO_AUTO_KEYWORDS", "1")  # no test starts a real model run on its own
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins/skill-omakase"
 ROUTER = PLUGIN / "skills/skill-omakase-settings/router.py"
