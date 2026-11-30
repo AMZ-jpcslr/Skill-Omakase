@@ -24,9 +24,9 @@ Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自�
 
 標準のスキル一覧を使わないまま標準より多く正解し、検索を何往復もするルーターの半分以下の時間で答えます。`~/.agents/skills` に置いたスキルは標準では使われませんが、Skill Omakaseなら同じように選べます。測定はSkill Omakase β.10（6b4a046）で2026年11月28日、標準とagentic-skill-routerは11月27日です。
 
-**β.9：Claude Code・Codex Desktop（Windows）**
+**β.10：Claude Code・Codex Desktop（Windows）**
 
-[β.9のリリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.9) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/skill-router/blob/main/assets/skill-omakase-demo.mp4)
+[β.10のリリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.10) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/skill-router/blob/main/assets/skill-omakase-demo.mp4)
 
 ## 1. 導入する
 
@@ -63,7 +63,7 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
    npm install -g @openai/codex
    ```
 
-2. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.9)から配布ZIPを取得し、展開します。
+2. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.10)から配布ZIPを取得し、展開します。
 3. 展開したフォルダをPowerShellで開き、次を実行します。以前の版を入れていた場合は、先に1行目で古い配布元を外します（β.9まではSkill Routerという名前で、配布元は `skill-router-preview` です）。
 
    ```powershell
