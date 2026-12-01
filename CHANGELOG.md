@@ -1,7 +1,8 @@
 # Release notes
 
-## 未リリース
+## 1.0.0
 
+- 正式版です。配布元（マーケットプレイス）の名前を `skill-omakase-preview` から `skill-omakase` に変えました。導入は `/plugin install skill-omakase@skill-omakase`（Codexは `codex plugin add skill-omakase@skill-omakase`）です。β版を入れていた場合は、古い配布元を外してから入れ直してください（READMEの「以前の版から乗り換える」）。設定・索引・検索語・記録はそのまま使えます。
 - 返答の最後の `Skill Omakase: …` の行で、使ったスキルの名前の後に、依頼のどの作業に使ったかを括弧で一言（20字以内）添えるようにしました（例：`Skill Omakase: pdf（請求書PDFの表の抜き出し）`）。括弧の中が依頼とずれていれば、選び違いにすぐ気づけます。
   - 一言はAIが返答と一緒に書くので、待ち時間は増えません。増えるのは返答の1行の数十字です。
   - 終わりのフックが、この行の内容（スキル名・一言・内蔵ガイドか）を会話ごとのメモ（`sessions/` の `last_picks`、数日で消える）に残します。「記録をオフ」にしていれば残しません。

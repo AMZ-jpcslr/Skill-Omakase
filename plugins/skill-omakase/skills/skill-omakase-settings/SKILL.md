@@ -1,6 +1,6 @@
 ---
 name: skill-omakase-settings
-description: Manage Skill Omakase beta scope only when explicitly invoked. Show status and switch the current project, all local projects, or folderless chats on or off, and refresh the local installed-skill index.
+description: Manage Skill Omakase scope only when explicitly invoked. Show status and switch the current project, all local projects, or folderless chats on or off, and refresh the local installed-skill index.
 disable-model-invocation: true
 ---
 # Skill Omakase 設定

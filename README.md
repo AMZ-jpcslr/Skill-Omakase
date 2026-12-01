@@ -12,21 +12,21 @@ Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自�
 
 ### 実測：150件のスキルから正しい1件を選べるか
 
-公開されているスキル選択の比較試験（[agentic-skill-router](https://github.com/legendtkl/agentic-skill-router) の `experiments/dci-compare`、SkillsBench由来）で測りました。150件のうち正解は19件で、残りは紛らわしい類似スキル80件と無関係なスキル51件です。スキル名は `skill-NNN` に伏せてあり、名前では当てられません。24問を各3回、Claude Code（opus）で実行しています。時間は3回それぞれの中央値の幅です。
+公開されているスキル選択の比較試験（[agentic-skill-router](https://github.com/legendtkl/agentic-skill-router) の `experiments/dci-compare`、SkillsBench由来）で測りました。150件のうち正解は19件で、残りは紛らわしい類似スキル80件と無関係なスキル51件です。スキル名は `skill-NNN` に伏せてあり、名前では当てられません。24問を各3回、Claude Code（opus）で実行しています。時間は中央値です。
 
 | 条件 | 正解率 | 1問の時間（中央値） |
 | --- | --- | --- |
-| Skill Omakase（`~/.claude/skills` に150件） | **95.8%** | 6.6〜7.1秒 |
-| Skill Omakase（`~/.agents/skills` に150件） | 94.4% | 5.3〜5.7秒 |
+| Skill Omakase（`~/.claude/skills` に150件） | **94.4%** | 5.0秒 |
+| Skill Omakase（`~/.agents/skills` に150件） | **94.4%** | 5.3秒 |
 | Claude Code標準（`~/.claude/skills` に150件） | 75.0% | 5.3秒 |
 | Claude Code標準（`~/.agents/skills` に150件） | 使えない（読み込みの対象外） | ― |
 | agentic-skill-router 0.1.7 | 98.6% | 14.6秒 |
 
-標準のスキル一覧を使わないまま標準より多く正解し、検索を何往復もするルーターの半分以下の時間で答えます。`~/.agents/skills` に置いたスキルは標準では使われませんが、Skill Omakaseなら同じように選べます。測定はSkill Omakase β.10（6b4a046）で2026年11月28日、標準とagentic-skill-routerは11月27日です。
+標準のスキル一覧を使わないまま標準より多く正解し、検索を何往復もするルーターの半分以下の時間で答えます。`~/.agents/skills` に置いたスキルは標準では使われませんが、Skill Omakaseなら同じように選べます。測定はSkill Omakase 1.0.0と同じコード（5455131）で2026年11月30日、標準とagentic-skill-routerは11月27日です。
 
-**β.10：Claude Code・Codex Desktop（Windows）**
+**1.0.0：Claude Code・Codex Desktop（Windows）**
 
-[β.10のリリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.10) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/skill-router/blob/main/assets/skill-omakase-demo.mp4)
+[1.0.0のリリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/skill-router/blob/main/assets/skill-omakase-demo.mp4)
 
 ## 1. 導入する
 
@@ -50,7 +50,7 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
    ```text
    /plugin marketplace add AMZ-jpcslr/skill-router
-   /plugin install skill-omakase@skill-omakase-preview
+   /plugin install skill-omakase@skill-omakase
    ```
 
 設定は `/skill-omakase:skill-omakase-settings`、おすすめは `/skill-omakase:skill-suggest`（または「おすすめのスキルを教えて」）で呼び出します。Claudeデスクトップアプリでは「Code」タブのローカルセッションで使えます。Coworkは `~/.claude` のプラグインを読まないため、別途「カスタマイズ > プラグイン > マーケットプレイスを追加」で `AMZ-jpcslr/skill-router` を追加します。`~/.claude/skills` も索引の対象です。
@@ -63,31 +63,42 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
    npm install -g @openai/codex
    ```
 
-2. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v0.1.0-beta.10)から配布ZIPを取得し、展開します。
-3. 展開したフォルダをPowerShellで開き、次を実行します。以前の版を入れていた場合は、先に1行目で古い配布元を外します（β.9まではSkill Routerという名前で、配布元は `skill-router-preview` です）。
+2. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0)から配布ZIPを取得し、展開します。
+3. 展開したフォルダをPowerShellで開き、次を実行します。以前の版を入れていた場合は、先に下の「以前の版から乗り換える」の手順で古い配布元を外します。
 
    ```powershell
-   codex plugin marketplace remove skill-router-preview
    codex plugin marketplace add .
-   codex plugin add skill-omakase@skill-omakase-preview
+   codex plugin add skill-omakase@skill-omakase
    ```
 
 展開先はプラグインの配布元として使うため、導入後も残しておきます。導入後はCodex Desktopを再起動します。
 
-### Skill Routerから乗り換える（β.9までを入れていた場合）
+### 以前の版から乗り換える（β版を入れていた場合）
 
-β.10でプラグインの名前をSkill RouterからSkill Omakaseに変えました。古いプラグインを外してから、上の手順で入れ直します。
+1.0.0で配布元の名前を `skill-omakase` に変えました（β.10は `skill-omakase-preview`、β.9まではSkill Routerという名前で `skill-router-preview`）。古いものを外してから、上の手順で入れ直します。
 
-- Claude Code：次の2行で古いものを外してから、上の2行を実行します。
+- Claude Code：入れていたほうの2行を実行してから、上の2行を実行します。β.10の場合：
+
+  ```text
+  /plugin uninstall skill-omakase@skill-omakase-preview
+  /plugin marketplace remove skill-omakase-preview
+  ```
+
+  β.9までの場合：
 
   ```text
   /plugin uninstall skill-router@skill-router-preview
   /plugin marketplace remove skill-router-preview
   ```
 
-- Codex Desktop：上の手順3の1行目（`codex plugin marketplace remove skill-router-preview`）で外れます。
+- Codex Desktop：入れていたほうの1行を実行してから、上の手順3を実行します。
 
-設定・索引・検索語・記録はそのまま引き継がれます。新しい版を最初に使ったときに `~/.skill-router-beta/` が `~/.skill-omakase/` に移ります。`SKILL_ROUTER_` で始まる環境変数も、そのまま読みます。
+  ```powershell
+  codex plugin marketplace remove skill-omakase-preview   # β.10
+  codex plugin marketplace remove skill-router-preview    # β.9まで
+  ```
+
+設定・索引・検索語・記録はそのまま引き継がれます。β.9までの `~/.skill-router-beta/` は、新しい版を最初に使ったときに `~/.skill-omakase/` に移ります。`SKILL_ROUTER_` で始まる環境変数も、そのまま読みます。
 
 ### 検索語は自動で作られます
 

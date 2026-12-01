@@ -1,6 +1,6 @@
 {
   "name": "skill-omakase",
-  "version": "0.1.0-beta.10",
+  "version": "1.0.0",
   "description": "依頼に合う導入済みスキルと作業ガイドを、スキル名を指定せずに自動で渡します。自動選択は初期状態でオフです。",
   "author": {
     "name": "AMZ-jpcslr"

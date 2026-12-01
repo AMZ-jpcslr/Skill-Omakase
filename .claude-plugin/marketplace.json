@@ -1,5 +1,5 @@
 {
-  "name": "skill-omakase-preview",
+  "name": "skill-omakase",
   "owner": {
     "name": "AMZ-jpcslr"
   },
@@ -7,7 +7,7 @@
     {
       "name": "skill-omakase",
       "source": "./plugins/skill-omakase",
-      "description": "依頼に合う導入済みスキルと作業ガイドを自動で渡すプラグイン（プレビュー）",
+      "description": "依頼に合う導入済みスキルと作業ガイドを自動で渡すプラグイン",
       "category": "productivity"
     }
   ]
