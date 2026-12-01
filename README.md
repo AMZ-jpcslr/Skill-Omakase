@@ -26,7 +26,7 @@ Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自�
 
 **1.0.0：Claude Code・Codex Desktop（Windows）**
 
-[1.0.0のリリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/skill-router/blob/main/assets/skill-omakase-demo.mp4)
+[1.0.0のリリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/tag/v1.0.0) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/Skill-Omakase/blob/main/assets/skill-omakase-demo.mp4)
 
 ## 1. 導入する
 
@@ -49,17 +49,17 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 2. Claude Codeのチャットで、次の2行を実行します。
 
    ```text
-   /plugin marketplace add AMZ-jpcslr/skill-router
+   /plugin marketplace add AMZ-jpcslr/Skill-Omakase
    /plugin install skill-omakase@skill-omakase
    ```
 
-設定は `/skill-omakase:skill-omakase-settings`、おすすめは `/skill-omakase:skill-suggest`（または「おすすめのスキルを教えて」）で呼び出します。Claudeデスクトップアプリでは「Code」タブのローカルセッションで使えます。Coworkは `~/.claude` のプラグインを読まないため、別途「カスタマイズ > プラグイン > マーケットプレイスを追加」で `AMZ-jpcslr/skill-router` を追加します。`~/.claude/skills` も索引の対象です。
+設定は `/skill-omakase:skill-omakase-settings`、おすすめは `/skill-omakase:skill-suggest`（または「おすすめのスキルを教えて」）で呼び出します。Claudeデスクトップアプリでは「Code」タブのローカルセッションで使えます。Coworkは `~/.claude` のプラグインを読まないため、別途「カスタマイズ > プラグイン > マーケットプレイスを追加」で `AMZ-jpcslr/Skill-Omakase` を追加します。`~/.claude/skills` も索引の対象です。
 
 ### Codex Desktop
 
 コマンドを使わず、アプリの画面だけで入れられます。
 
-1. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
+1. [リリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/tag/v1.0.0)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
 2. Codex Desktopで、展開したフォルダを作業フォルダとして開きます。
 3. Codex Desktopを一度終了して開き直します。
 4. **プラグイン（Plugins）** を開き、配布元で **Skill Omakase** を選んでインストールします。

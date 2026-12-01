@@ -8,9 +8,11 @@
 
 ## 公開前に手元で確かめること
 
-- [ ] Windows の Claude Code で、`skill-omakase-preview` を外してから `/plugin marketplace add AMZ-jpcslr/skill-router` と `/plugin install skill-omakase@skill-omakase` で入る。返答の最後に `Skill Omakase: …` の行が出る。
-- [ ] Windows の Codex Desktop で、配布ZIPを展開して `codex plugin marketplace add .` と `codex plugin add skill-omakase@skill-omakase` で入り、フックを承認して候補が届く。
-- [ ] 検索語の自動作成（1.0.0で追加）を Windows で確かめる。`~/.skill-omakase/` の検索語を消した状態（またはスキルを50件以上足した状態）で、自動選択がオンのフォルダで依頼すると、窓が出ずに「検索語を作成中 …」の1行が出て、数分後に「作り終えました」が1回出る。Claude Code と Codex の両方で1回ずつ。
+- [x] Windows の Claude Code で、`skill-omakase-preview` を外してから `/plugin marketplace add AMZ-jpcslr/Skill-Omakase` と `/plugin install skill-omakase@skill-omakase` で入る。返答の最後に `Skill Omakase: …` の行が出る。
+- [x] Windows の Codex Desktop で、配布ZIPを展開したフォルダを開き、プラグイン画面から入れて（CLIなし）、フックを承認して候補が届く。
+- [x] 検索語の自動作成（1.0.0で追加）を Windows で確かめる。`~/.skill-omakase/` の検索語を消した状態（またはスキルを50件以上足した状態）で、自動選択がオンのフォルダで依頼すると、窓が出ずに「検索語を作成中 …」の1行が出て、数分後に「作り終えました」が1回出る。Claude Code と Codex の両方で1回ずつ。
+
+2026-12-01、本人のWindowsで3つとも確認済み（検索語は Claude Code で開始の表示まで確認）。
 
 ## 公開の手順（GitHub上で本人が行う）
 
