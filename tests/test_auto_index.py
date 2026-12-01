@@ -291,8 +291,10 @@ class FirstInstallKeywords(unittest.TestCase):
 
     def wait_done(self):
         kw_state = self.state / "skill-auto-keywords.json"
+        prog = self.state / "skill-auto-keywords-progress.json"
         for _ in range(600):
-            if kw_state.exists():
+            # The run's last step is removing its progress file; until then it may still write here.
+            if kw_state.exists() and not prog.exists():
                 return json.loads(kw_state.read_text(encoding="utf-8"))
             time.sleep(0.1)
         self.fail("the keyword run did not finish")
