@@ -1,0 +1,53 @@
+name: スキルの選び違い
+description: 依頼に合わないスキルが選ばれた、合うスキルがあるのに「該当なし」になったとき
+labels: ["selection"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        選び方の改善は、特定の依頼に合わせた対応ではなく、どの依頼にも効く方法で行います。似た依頼で同じことが起きるかも書いていただけると助かります。依頼の本文に仕事の情報や個人情報が含まれる場合は、意味が変わらない範囲で書き換えてください。
+  - type: textarea
+    id: request
+    attributes:
+      label: 依頼の内容
+      description: AIエージェントに頼んだ文面（書き換え可）
+    validations:
+      required: true
+  - type: textarea
+    id: shown
+    attributes:
+      label: 返答の最後に出た `Skill Omakase:` の行
+      description: 依頼の末尾に「スキル判断を表示」と足すと、候補の内訳も出ます。あれば一緒に貼ってください。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 選んでほしかったスキル
+      description: スキル名と、SKILL.mdの説明（description）を貼ってください。
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: 使っているAIエージェント
+      options:
+        - Claude Code
+        - Codex
+        - その他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Skill Omakaseの版
+      placeholder: 例：1.0.0
+  - type: dropdown
+    id: keywords
+    attributes:
+      label: 日本語の検索語の作成
+      options:
+        - 作成が終わっている
+        - 作成中だった
+        - オフにしている
+        - 分からない
