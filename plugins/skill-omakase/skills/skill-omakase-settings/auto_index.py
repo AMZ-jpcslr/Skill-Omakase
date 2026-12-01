@@ -79,7 +79,9 @@ def _load(L, path):
 
 
 def _keyword_code():
-    return hashlib.sha256((HERE / "keywords.py").read_bytes()).hexdigest()[:16]
+    # Line endings are left out: a git checkout on Windows (Claude Code's plugin copy) has CRLF
+    # and the release ZIP (Codex) has LF, and the two hosts share one state folder.
+    return hashlib.sha256((HERE / "keywords.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
 
 
 def roots(L):
@@ -343,14 +345,18 @@ def run_keywords(L, want, runner=None):
         out["unavailable"] = type(err).__name__ == "Unavailable"
         out["error"] = str(err)[:200]
     out["total"] = seen["total"]
+    if out["done_for"]:
+        # Before the run is marked finished, so "done" means the features already use the keywords.
+        try:
+            L["prepared_features"](L["with_keywords"](L["one_per_name"](records)))
+        except (OSError, ValueError):
+            pass
     out["finished"] = time.time()
     L["write_json"](kw_path, out)
     try:
         prog_path.unlink()
     except OSError:
         pass
-    if out["done_for"]:
-        L["prepared_features"](L["with_keywords"](L["one_per_name"](records)))
     return out
 
 

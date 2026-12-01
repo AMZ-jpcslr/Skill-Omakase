@@ -57,21 +57,26 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
 ### Codex Desktop
 
-1. [プラグイン管理に対応したCodex CLI](https://developers.openai.com/codex/cli)がまだない場合は、Node.jsを入れたうえで導入します。
+コマンドを使わず、アプリの画面だけで入れられます。
 
-   ```powershell
-   npm install -g @openai/codex
-   ```
+1. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
+2. Codex Desktopで、展開したフォルダを作業フォルダとして開きます。
+3. Codex Desktopを一度終了して開き直します。
+4. **プラグイン（Plugins）** を開き、配布元で **Skill Omakase** を選んでインストールします。
 
-2. [リリースページ](https://github.com/AMZ-jpcslr/skill-router/releases/tag/v1.0.0)から配布ZIPを取得し、展開します。
-3. 展開したフォルダをPowerShellで開き、次を実行します。以前の版を入れていた場合は、先に下の「以前の版から乗り換える」の手順で古い配布元を外します。
+以前の版を入れていた場合は、先に下の「以前の版から乗り換える」の手順で古い配布元を外します。
 
-   ```powershell
-   codex plugin marketplace add .
-   codex plugin add skill-omakase@skill-omakase
-   ```
+<details>
+<summary>コマンドで入れる場合（Codex CLI）</summary>
 
-展開先はプラグインの配布元として使うため、導入後も残しておきます。導入後はCodex Desktopを再起動します。
+[プラグイン管理に対応したCodex CLI](https://developers.openai.com/codex/cli)を使う場合は、展開したフォルダをPowerShellで開いて次を実行し、Codex Desktopを再起動します。CLIは `npm install -g @openai/codex` で入ります（PowerShellで「スクリプトの実行が無効」と出る場合は `npm.cmd install -g @openai/codex`）。
+
+```powershell
+codex plugin marketplace add .
+codex plugin add skill-omakase@skill-omakase
+```
+
+</details>
 
 ### 以前の版から乗り換える（β版を入れていた場合）
 
@@ -91,7 +96,7 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
   /plugin marketplace remove skill-router-preview
   ```
 
-- Codex Desktop：入れていたほうの1行を実行してから、上の手順3を実行します。
+- Codex Desktop：**プラグイン** 画面で古いSkill Omakase（β.9まではSkill Router）をアンインストールしてから、上の手順で入れ直します。Codex CLIがある場合は、入れていたほうの1行で古い配布元も外せます。
 
   ```powershell
   codex plugin marketplace remove skill-omakase-preview   # β.10
@@ -111,13 +116,18 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
 設定・索引・検索語はClaude CodeとCodexで共通（`~/.skill-omakase/`）なので、1回作れば両方に効きます。スキルを追加・変更・削除しても、プラグインを更新しても、次の依頼のときに索引が自動で追従します。
 
-## 2. 初回セットアップ
+## 2. 初回セットアップ（自動選択をオンにする）
 
-1. Codex Desktopで使いたい作業フォルダを開き、新規チャットを始めます。
-2. **Review hooks** が表示されたら、[同梱フック](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)の `UserPromptSubmit` の内容を確認し、使う場合は承認します。
-3. **Skill Omakase 設定**（`$skill-omakase-settings`）を選び、次のように頼みます。
+**導入しただけでは何も起きません。** 自動選択は初期状態でオフになっていて、使う場所を自分で選んでオンにします。知らないうちに別のプロジェクトの作業に候補が入らないようにするためです。
+
+1. 使いたい作業フォルダを開き、新しいチャット（セッション）を始めます。Codex Desktopで **Review hooks** が表示されたら、[同梱フック](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)の `UserPromptSubmit` の内容を確認し、使う場合は承認します。
+2. **Skill Omakase 設定**（Claude Codeは `/skill-omakase:skill-omakase-settings`、Codexは `$skill-omakase-settings`）を呼び出し、次のどちらかを頼みます。
 
    > この作業フォルダだけ自動選択をオンにして。
+
+   > すべてのプロジェクトで自動選択をオンにして。
+
+オンにしたあとの依頼から、返答の最後に `Skill Omakase: …` の1行が出るようになります。
 
 ## 3. 使ってみる
 
