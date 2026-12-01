@@ -1,4 +1,4 @@
-"""Portable Skill Omakase beta. The hook never executes or reads candidate skills."""
+"""Portable Skill Omakase. The hook never executes or reads candidate skills."""
 import argparse
 import hashlib
 import json

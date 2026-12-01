@@ -1,7 +1,7 @@
 {
-  "name": "skill-omakase-preview",
+  "name": "skill-omakase",
   "interface": {
-    "displayName": "Skill Omakase Preview"
+    "displayName": "Skill Omakase"
   },
   "plugins": [
     {
