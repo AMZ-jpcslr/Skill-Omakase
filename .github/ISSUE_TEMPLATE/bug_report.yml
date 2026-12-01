@@ -1,0 +1,59 @@
+name: 不具合の報告
+description: 動かない、エラーが出る、導入できないとき
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        報告ありがとうございます。依頼の本文やログに、仕事の情報や個人情報が含まれていないか確認してから貼ってください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 起きたこと
+      description: 何をしたら、どうなったか。エラーの文面があれば貼ってください。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動き
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現の手順
+      placeholder: |
+        1. 
+        2. 
+        3. 
+  - type: dropdown
+    id: host
+    attributes:
+      label: 使っているAIエージェント
+      multiple: true
+      options:
+        - Claude Code（CLI）
+        - Claude デスクトップアプリ（Codeタブ）
+        - Codex Desktop
+        - Codex CLI
+        - その他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Skill Omakaseの版
+      placeholder: 例：1.0.0
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OSとPythonの版
+      placeholder: 例：Windows 11、Python 3.12
+  - type: input
+    id: skills
+    attributes:
+      label: 導入済みスキルのおおよその数と場所
+      placeholder: 例：約2,000件、~/.agents/skills
