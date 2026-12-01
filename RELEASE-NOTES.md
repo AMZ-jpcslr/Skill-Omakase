@@ -24,6 +24,6 @@ Skill Omakaseは、Claude CodeとCodex Desktop（Windows）で、依頼に合う
 
 ## 導入
 
-Claude Codeは `/plugin marketplace add AMZ-jpcslr/skill-router` と `/plugin install skill-omakase@skill-omakase` で導入します。Codex Desktopは配布ZIPを展開してそのフォルダを残し、[README](README.md)の手順で導入してください。β版を入れている場合は、先にREADMEの「以前の版から乗り換える」で古い配布元を外します。
+Claude Codeは `/plugin marketplace add AMZ-jpcslr/Skill-Omakase` と `/plugin install skill-omakase@skill-omakase` で導入します。Codex Desktopは配布ZIPを展開してそのフォルダを残し、[README](README.md)の手順で導入してください。β版を入れている場合は、先にREADMEの「以前の版から乗り換える」で古い配布元を外します。
 
 この配布物は [MITライセンス](LICENSE) です。最適な候補が見つからない場合や、候補が見つかってもエージェントが使わない場合があります。スキルの自動インストールは行いません。配布ZIPのSHA-256は同梱のチェックサムファイルで照合できます。
