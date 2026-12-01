@@ -4,7 +4,7 @@
 
 Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自動で渡す、AIエージェント向けプラグインです。
 
-![Skill Omakaseの紹介画像](https://raw.githubusercontent.com/AMZ-jpcslr/skill-router/main/assets/readme-hero.jpg)
+![Skill Omakaseの紹介画像](https://raw.githubusercontent.com/AMZ-jpcslr/Skill-Omakase/main/assets/readme-hero.jpg?v=1.0.0)
 
 - **標準では見えないスキルも使える**：Claude Codeが自分では読まない `~/.agents/skills` などのスキルからも、依頼に合うものを渡します。
 - **Claude CodeとCodexの両方で使える**：同じプラグインを両方に導入でき、設定と索引も共通です。
