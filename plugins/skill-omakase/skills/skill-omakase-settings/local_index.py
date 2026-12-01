@@ -31,7 +31,8 @@ READABLE_FORMATS=(1,2,FORMAT)
 DESCRIPTION_LIMIT=640
 OPEN=runpy.run_path(str(Path(__file__).with_name("open_routing.py")))
 # Cached features are valid only for the exact routing code that produced them.
-FEATURE_KEY=hashlib.sha256(Path(__file__).with_name("open_routing.py").read_bytes()).hexdigest()[:16]
+# Line endings are left out so the CRLF (git on Windows) and LF (release ZIP) copies agree.
+FEATURE_KEY=hashlib.sha256(Path(__file__).with_name("open_routing.py").read_bytes().replace(b"\r\n",b"\n")).hexdigest()[:16]
 
 GENERIC=re.compile(r"(?:を|して|する|ください|お願い|みて|見て|対応|修正|作成|更新|テスト|変換|skill|workflow|best|coding|agent)",re.I)
 ACTION=re.compile(r"作成|更新|修正|推敲|校正|添削|書き直|整え|言い換|変換|整理|作って|追加|抽出|集計|照合|確認|検証|実装|直して|(?:build|create|edit|fix|extract|convert|test)\b",re.I)

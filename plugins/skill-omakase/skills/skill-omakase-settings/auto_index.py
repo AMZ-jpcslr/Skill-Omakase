@@ -79,7 +79,9 @@ def _load(L, path):
 
 
 def _keyword_code():
-    return hashlib.sha256((HERE / "keywords.py").read_bytes()).hexdigest()[:16]
+    # Line endings are left out: a git checkout on Windows (Claude Code's plugin copy) has CRLF
+    # and the release ZIP (Codex) has LF, and the two hosts share one state folder.
+    return hashlib.sha256((HERE / "keywords.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
 
 
 def roots(L):

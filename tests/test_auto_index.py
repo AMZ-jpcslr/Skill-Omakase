@@ -461,3 +461,23 @@ class HookTellsTheUser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SameCodeOnBothHosts(unittest.TestCase):
+    """Claude Code's plugin copy is a git checkout (CRLF on Windows) and Codex's comes from the
+    release ZIP (LF). Both share ~/.skill-omakase, so the code stamps must not depend on line
+    endings, or every switch between the two hosts looks like a new keyword/feature version."""
+
+    def test_crlf_copy_gives_the_same_stamps(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as t:
+            crlf = Path(t) / "core"
+            shutil.copytree(CORE, crlf)
+            for f in crlf.glob("*.py"):
+                f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+            code = lambda d: subprocess.run(
+                [sys.executable, "-I", "-c",
+                 "import runpy,sys;a=runpy.run_path(sys.argv[1]+'/auto_index.py');"
+                 "l=runpy.run_path(sys.argv[1]+'/local_index.py');print(a['_keyword_code'](),l['FEATURE_KEY'])", str(d)],
+                capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(code(CORE), code(crlf))
