@@ -321,6 +321,29 @@ def run_keywords(L, want, runner=None):
     user and to know a run is still going."""
     _, kw_path = _paths(L)
     prog_path = _progress_path(L)
+    # One run at a time for both hosts: two first prompts at the same moment (two chats, or Claude
+    # Code and Codex) each start this job, and the second one leaves at once instead of writing
+    # the same keywords again. The lock is touched with each batch; one left by a job that died is
+    # taken over once it is older than any batch can take.
+    lock = Path(kw_path).with_name("skill-auto-keywords.lock")
+    store = _store()
+    if not store["try_lock"](lock, stale=KEYWORD_LOCK_STALE):
+        return {"skipped": "another keyword run is going"}
+    try:
+        return _run_keywords(L, want, runner, kw_path, prog_path, lock)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+KEYWORD_LOCK_STALE = 900
+
+
+def _store():
+    import runpy
+    return runpy.run_path(str(HERE / "store.py"))
+
+
+def _run_keywords(L, want, runner, kw_path, prog_path, lock):
     records = _load(L, L["INDEX"]).get("records", [])
     started = time.time()
     seen = {"total": 0}
@@ -328,6 +351,10 @@ def run_keywords(L, want, runner=None):
     def beat(done=0, total=None):
         if total is not None:
             seen["total"] = total
+        try:
+            os.utime(lock)
+        except OSError:
+            pass
         try:
             L["write_json"](prog_path, {"pid": os.getpid(), "started": started, "beat": time.time(),
                                         "done": done, "total": seen["total"]})

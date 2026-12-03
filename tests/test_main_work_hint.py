@@ -18,7 +18,7 @@ class MainWorkHint(unittest.TestCase):
             with self.subTest(after=after):
                 text = self.hint(after=after)
                 self.assertIn("最終的に求める作業", text)
-                self.assertIn("index find", text)
+                self.assertRegex(text, r'find\.py" "<(?:task|step)>"|index find')
 
     def test_shortlist_hint_applies_when_candidates_are_shown(self):
         # With candidates above, the hint must not say there are none (it would never apply).

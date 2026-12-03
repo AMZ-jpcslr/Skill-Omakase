@@ -55,7 +55,7 @@ class Contested(unittest.TestCase):
         text = self.context("Calculate the volume of the largest connected component in this STL mesh file.")
         self.assertIn(MARK, text)
         self.assertEqual(text.count(MARK), 1)
-        self.assertIn("index find", text)
+        self.assertRegex(text, r'find\.py" "<(?:task|step)>"|index find')
 
     def test_clear_lead_adds_no_step(self):
         text = self.context("Detect BGP route oscillation and route leaks in our Azure Virtual WAN.")

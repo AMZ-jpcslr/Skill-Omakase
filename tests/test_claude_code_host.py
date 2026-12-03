@@ -90,7 +90,7 @@ class ClaudeCodeHost(unittest.TestCase):
         subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(router), "index", "refresh"],
                        env=env, check=True, capture_output=True, timeout=30)
         txt = self.context(self.run_hook({}, prompt="取引先に納期の遅れを詫びる連絡を書いて。"))
-        self.assertIn("index find", txt)
+        self.assertRegex(txt, r'find\.py" "<(?:task|step)>"|index find')
         self.assertNotIn('"name"', txt)
         r = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(router), "index", "find", "write an apology email to a client"],
                            env=env, check=True, capture_output=True, timeout=30)
@@ -185,7 +185,7 @@ class ClaudeCodeHost(unittest.TestCase):
         txt = self.context(self.run_hook({}, prompt="取引先に納期の遅れを詫びる連絡を書いて。"))
         self.assertIn("【先に1回検索する】", txt)
         self.assertIn("日本語の検索語がまだない", txt)
-        self.assertIn("index find", txt)
+        self.assertRegex(txt, r'find\.py" "<(?:task|step)>"|index find')
         # An English request reaches English descriptions by its own words.
         txt = self.context(self.run_hook({}, prompt="Write an apology email to a client about the late delivery."))
         self.assertNotIn("日本語の検索語がまだない", txt)

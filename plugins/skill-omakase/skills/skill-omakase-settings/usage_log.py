@@ -38,8 +38,10 @@ import unicodedata
 
 HERE = Path(__file__).resolve().parent
 STATE_DIR = runpy.run_path(str(HERE / "state_dir.py"))["STATE_DIR"]
+STORE = runpy.run_path(str(HERE / "store.py"))
 LOG = STATE_DIR / "usage.jsonl"
 MARK = STATE_DIR / "usage-state.json"
+LOCK = STATE_DIR / "usage.lock"
 EXPORTS = STATE_DIR / "exports"
 KEEP_DAYS = 180
 MAX_ENTRIES = 5000
@@ -79,10 +81,7 @@ def _read_mark():
 
 
 def _write_json(path, data):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    STORE["write_json"](path, data)
 
 
 def read_all(today=None):
@@ -111,18 +110,17 @@ def read_all(today=None):
     return entries[-MAX_ENTRIES:], marks[-MAX_ENTRIES:]
 
 
+def _since(today=None):
+    return ((today or _today()) - timedelta(days=KEEP_DAYS)).isoformat()
+
+
 def _append(row):
-    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if LOG.is_symlink():
-        return
-    with LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    # Old lines go once the file has grown; the last KEEP_DAYS days and MAX_ENTRIES stay.
-    if LOG.stat().st_size > 1_500_000:
+    """Append under the caller's lock. Lines past KEEP_DAYS go as soon as there are any; the file
+    is also cut to MAX_ENTRIES once it has grown."""
+    def keep():
         entries, marks = read_all()
-        tmp = LOG.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in entries + marks), encoding="utf-8")
-        os.replace(tmp, LOG)
+        return entries + marks
+    STORE["append_line"](LOG, row, _since(), keep, 1_500_000)
 
 
 def outcome(offered, used, searched=False):
@@ -151,6 +149,16 @@ def record(event, turn, session, idx, skip, host, turn_key, gap, today=None):
     if not clauses:
         return None
     rid = key + "-" + str(event.get("session_id"))[:40]
+    try:
+        with STORE["locked"](LOCK):
+            return _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today)
+    except TimeoutError:
+        return None
+
+
+def _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today):
+    """The duplicate check and the append, as one step under the lock: conversations ending at the
+    same moment each get their line, and a turn that ends twice gets one."""
     mark = _read_mark()
     seen = mark.get("recent", [])
     if rid in seen:                       # a turn can end more than once
@@ -166,6 +174,15 @@ def record(event, turn, session, idx, skip, host, turn_key, gap, today=None):
              "w": gap["content_terms"](" ".join(clauses), idx)}
     _append(entry)
     return entry
+
+
+def prune():
+    """Drop lines past KEEP_DAYS now, even when nothing new is appended (run at the end of a turn)."""
+    try:
+        with STORE["locked"](LOCK, wait=0):
+            STORE["prune"](LOG, _since(), lambda: sum(read_all(), []))
+    except (TimeoutError, OSError):
+        pass
 
 
 def forget():
@@ -188,7 +205,8 @@ def mark(verdict, skill=None, today=None):
         if not s:
             raise ValueError("not a skill name")
         row["s"] = s[0]
-    _append(row)
+    with STORE["locked"](LOCK):
+        _append(row)
     return {"marked": verdict, "request_date": last["d"], "offered": last["o"], "used": last["u"],
             **({"skill": row["s"]} if "s" in row else {})}
 

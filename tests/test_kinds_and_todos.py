@@ -71,12 +71,17 @@ class KindsAndTodos(unittest.TestCase):
         txt = self.prompt("この資料を要点にまとめて、忙しい人向けに短く書いて。Summarize the document into key points.")
         self.assertIn('"key-points"', txt)
         self.assertIn(WRITING_RULE, txt)
+        self.assertNotIn("成果物が人に読ませる文章", txt)
 
     def test_without_kinds_the_rules_stay(self):
         self.index(kinds=False)
         txt = self.prompt("Write unit tests for the configuration file parser.")
         self.assertIn('"config-tests"', txt)
+        # Kinds unknown: the rules come with the condition that they are for prose only, so a code
+        # change is still reported as usual.
         self.assertIn(WRITING_RULE, txt)
+        self.assertIn("成果物が人に読ませる文章", txt)
+        self.assertIn("変更点や確認結果はふだんどおり伝える", txt)
 
     def test_tool_note_only_beside_tool_candidates(self):
         R = runpy.run_path(str(CORE / "router.py"))

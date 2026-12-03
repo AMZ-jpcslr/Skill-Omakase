@@ -26,8 +26,8 @@ MAX_DIRS=20_000
 NAME=re.compile(r"[a-z0-9][a-z0-9-]{0,79}\Z")
 DEFAULT=(HOME/".agents/skills", HOME/".codex/skills", HOME/".claude/skills")
 # Re-read metadata, including old entries skipped by the frontmatter reader.
-FORMAT=3
-READABLE_FORMATS=(1,2,FORMAT)
+FORMAT=4
+READABLE_FORMATS=(1,2,3,FORMAT)
 DESCRIPTION_LIMIT=640
 OPEN=runpy.run_path(str(Path(__file__).with_name("open_routing.py")))
 # Cached features are valid only for the exact routing code that produced them.
@@ -89,7 +89,8 @@ def safe_root(path):
     except (RuntimeError,OSError,ValueError):
         return None
 
-def metadata(path):
+def metadata(path,extra=None):
+    """(name, description) from the front matter; `extra`, a dict, also gets `manual`."""
     with path.open("rb") as f:
         if f.readline(32).rstrip(b" \t\r\n").removeprefix(b"\xef\xbb\xbf")!=b"---": return None
         budget=8192
@@ -111,6 +112,9 @@ def metadata(path):
                 continue
             block=plain=None
             key,sep,value=line.partition(b":")
+            if sep and key.strip()==b"disable-model-invocation":
+                fields[b"manual"]=value.split(b"#",1)[0].strip().strip(b"'\"").lower()==b"true"
+                continue
             if sep and key in (b"name",b"description"):
                 if key in fields:return None
                 field=value.decode("utf-8").strip()
@@ -126,7 +130,30 @@ def metadata(path):
     d=fields.get(b"description","").strip("'\\\"") or " ".join(x for x in chunks if x)
     if not NAME.fullmatch(n) or not d:
         return None
+    if extra is not None:
+        extra["manual"]=bool(fields.get(b"manual"))
     return n,d[:DESCRIPTION_LIMIT]
+
+# Codex: agents/openai.yaml beside SKILL.md may say `policy: allow_implicit_invocation: false`.
+IMPLICIT_OFF=re.compile(rb"(?m)^policy:[ \t]*(?:#.*)?\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+allow_implicit_invocation:[ \t]*['\"]?false\b")
+
+def codex_manual(folder):
+    f=folder/"agents"/"openai.yaml"
+    try:
+        if not plain(f,stat.S_ISREG):
+            return False
+        with f.open("rb") as h:
+            return bool(IMPLICIT_OFF.search(h.read(16384)+b"\n"))
+    except OSError:
+        return False
+
+def manual_stamp(folder):
+    """Part of a row's stamp: a change of agents/openai.yaml is read again like a SKILL.md change."""
+    try:
+        st=(folder/"agents"/"openai.yaml").stat()
+        return [st.st_mtime_ns,st.st_size]
+    except OSError:
+        return None
 
 def scan(roots_to_scan,idx,changed=None):
     """Rebuild the index. With `changed` ({root: names of its folders that changed}), only those
@@ -161,7 +188,7 @@ def scan(roots_to_scan,idx,changed=None):
             if plain(path,stat.S_ISREG):
                 try:
                     stamp=path.stat()
-                    stamp=[stamp.st_mtime_ns,stamp.st_size,stamp.st_ino]
+                    stamp=[stamp.st_mtime_ns,stamp.st_size,stamp.st_ino,manual_stamp(base)]
                     key=str(path)
                     if key in records: continue
                     oldrow=prev.get(key,{})
@@ -170,8 +197,13 @@ def scan(roots_to_scan,idx,changed=None):
                         stats["reused"]+=1
                     else:
                         stats["read"]+=1
-                        parsed=metadata(path)
+                        flags={}
+                        parsed=metadata(path,flags)
                         row={"name":parsed[0],"description":parsed[1],"path":key,"stamp":stamp} if parsed else None
+                        # A skill its author made manual-only (Claude Code disable-model-invocation,
+                        # Codex allow_implicit_invocation: false) is never offered automatically.
+                        if row and (flags.get("manual") or codex_manual(base)):
+                            row["manual"]=True
                     if row: records[key]=row
                     else: stats["skipped"]+=1
                 except (OSError,UnicodeError):
@@ -406,6 +438,8 @@ def scored(task,index=INDEX):
         rows=[records[i] for i in OPEN["posted"](q,prepared.post)]
     pool=[]
     for row in rows:
+        if row.get("manual"):
+            continue
         sc,ev,_=OPEN["score_skill"](q,prepared[row["path"]],counts[0],counts[1],len(records),row)
         if ev and sc>0:pool.append((sc,row))
     pool.sort(key=lambda x:(-x[0],x[1]["name"],x[1]["path"]))
