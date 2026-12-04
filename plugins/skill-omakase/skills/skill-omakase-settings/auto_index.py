@@ -1,7 +1,7 @@
 """Keeps the installed-skill index current without a manual `index refresh`.
 
 On each routed prompt the hook lists the skill folders' top level (one directory read per
-root) and compares folder times with the last check. Only folders that changed are walked
+root) and compares the times of each folder and its SKILL.md with the last check. Only folders that changed are walked
 again, so adding, removing or replacing a skill costs about as much as the skill itself.
 A whole walk (unchanged files are still not reread) runs when there is no index yet, when
 the index format changed with a plugin update, when a root was added, and once a day for
@@ -99,8 +99,16 @@ def _folder_time(e):
     # still show its creation time). Asking the folder itself keeps an unchanged folder
     # unchanged between prompts. Elsewhere DirEntry.stat is the same lstat call.
     if os.name == "nt":
-        return os.lstat(e.path).st_mtime_ns
-    return e.stat(follow_symlinks=False).st_mtime_ns
+        t = os.lstat(e.path).st_mtime_ns
+    else:
+        t = e.stat(follow_symlinks=False).st_mtime_ns
+    # A SKILL.md saved in place (its description edited) leaves its folder's time as it was on
+    # every system; its own time is asked too, so the edit is indexed with the next prompt.
+    try:
+        t = max(t, os.stat(os.path.join(e.path, "SKILL.md")).st_mtime_ns)
+    except OSError:
+        pass
+    return t
 
 
 def fingerprint(paths):

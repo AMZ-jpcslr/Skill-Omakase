@@ -135,7 +135,10 @@ class AutoIndex(unittest.TestCase):
         with p.open("a", encoding="utf-8") as f:  # an edit in place leaves the folder time alone
             f.write("more\n")
         os.utime(p.parent, ns=(folder_time, folder_time))
+        # The SKILL.md's own time shows the edit on the next prompt.
+        self.assertEqual(self.A["check"](self.L)["walked"], ["filler-05"])
         self.assertIsNone(self.A["check"](self.L)["walked"])
+        # A path the routing saw is reread as well.
         self.assertEqual(self.A["check"](self.L, [str(p)])["walked"], ["filler-05"])
         row = next(r for r in self.L["read_json"](self.L["INDEX"], {})["records"] if r["name"] == "filler-05")
         self.assertEqual(row["stamp"][1], p.stat().st_size)

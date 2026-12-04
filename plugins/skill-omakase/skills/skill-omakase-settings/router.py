@@ -1,6 +1,7 @@
 """Portable Skill Omakase. The hook never executes or reads candidate skills."""
 import argparse
 import hashlib
+import secrets
 import json
 import os
 from pathlib import Path
@@ -104,7 +105,9 @@ def read_config(path):
             d = json.loads(f.read(65537))
     except FileNotFoundError:
         return {**OPTIONAL,**blank()}
-    if (not isinstance(d,dict) or not set(DEFAULT)<=set(d)<=set(DEFAULT)|set(OPTIONAL)
+    # Keys this version does not know are kept as they are: Claude Code and Codex can run
+    # different plugin versions on one settings file, and a newer one may add a setting.
+    if (not isinstance(d,dict) or not set(DEFAULT)<=set(d)
         or any(type(d.get(k,False)) is not bool for k in ("all_projects","folderless",*OPTIONAL))
         or not isinstance(d["projects"],list) or len(d["projects"])>128
         or any(not isinstance(x,str) or not Path(x).is_absolute() for x in d["projects"])):
@@ -192,6 +195,12 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     # "今回はスキルを使わないで" holds for the whole turn, the agent's own to-do list included;
     # the next request sets it again (on or off).
     note_opt_out(e.get("session_id"),bool(OPT_OUT.search(clean)))
+    # The conversation the user writes in now, so "the last pick was wrong" applies to its request.
+    if c.get("record_gaps",True) and e.get("session_id"):
+        try:
+            read_usage_module()["note_chat"](e.get("session_id"))
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+            pass
     if not clean or SMALL.fullmatch(clean) or OPT_OUT.search(clean) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b",clean,re.I):
         return {}
     work=idx["OPEN"]["work_clauses"](prompt)
@@ -296,7 +305,7 @@ def settings(path, cmd, flag, cwd):
     kind, root=scope(cwd)
     if cmd=="off":
         # Turning routing off keeps the display preference for the next time it is turned on.
-        c={**blank(),**{k:c[k] for k in OPTIONAL}}
+        c={**{k:v for k,v in c.items() if k not in DEFAULT},**blank()}
     elif cmd=="project":
         if kind!="project":
             raise ValueError("Open a project first.")
@@ -473,9 +482,11 @@ def related_skills(idx,prompt,exclude,claude,native_exclude=()):
             continue
         if r["path"] in exclude or n==SHORTLIST:
             continue
-        # Rows share their folder (~/.agents/skills/<name>/SKILL.md); the folder is named once.
-        base=p.parent.parent.as_posix() if p.parent.name==r["name"] else p.parent.as_posix()
-        row={"name":r["name"] if p.parent.name==r["name"] else p.parent.name,
+        # Rows share their folder (~/.agents/skills/<folder>/SKILL.md); the folder is named once.
+        # The path is built from the skill's folder, which can differ from the name its SKILL.md
+        # declares; that name is kept beside it for the Skill tool and the reply's line.
+        base=p.parent.parent.as_posix()
+        row={"name":p.parent.name,**({"skill":r["name"]} if r["name"]!=p.parent.name else {}),
              "summary":r["summary"],**tool_tag(r)}
         groups.setdefault(base,[]).append(row)
         n+=1
@@ -527,7 +538,7 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_picks","opt_out") if k in d}}
+           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_turn","last_picks","opt_out") if k in d}}
         fd,tmp=tempfile.mkstemp(dir=f.parent,prefix=f.name+".",suffix=".tmp")
         try:
             with os.fdopen(fd,"w",encoding="utf-8") as h:
@@ -578,6 +589,9 @@ def remember(session_id,paths,new_turn=False,names=(),key=None):
     if new_turn:
         d["last_listed"],d["last_at"]=list(dict.fromkeys(paths)),int(time.time())
         d["last_names"],d["last_key"]=list(dict.fromkeys(names))[:30],key
+        # Each request gets its own id, so the same words sent again later are a new turn, while
+        # a turn that ends twice (background work finishing) is still recorded once.
+        d["last_turn"]=secrets.token_hex(6)
     else:
         d["last_listed"]=list(dict.fromkeys(d.get("last_listed",[])+list(paths)))
         d["last_names"]=list(dict.fromkeys(d.get("last_names",[])+list(names)))[:30]
@@ -689,12 +703,14 @@ def stop_response(raw,c):
     note_picks(e,gap)
     path=e.get("transcript_path")
     turn=gap["last_turn"](path,keep_own=True,detail=True) if isinstance(path,str) and path else (None,set(),False)
+    d={}
     try:
         _,d=session_state(e.get("session_id"))
         usage["record"](e,turn,d,idx,skip,host,turn_key,gap)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         pass
-    return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]))
+    return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]),
+                         turn_id=d.get("last_turn") if d.get("last_key")==turn_key(turn[0]) else None)
 
 def note_picks(e,gap):
     """Keep, beside the other per-conversation notes, the skills the last reply said it used and
