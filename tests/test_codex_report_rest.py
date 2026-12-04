@@ -92,7 +92,7 @@ class UsageRecord(trf.Base):
         a = self.log()[-2]["id"]
         hint = self.prompt("さっきのスキル選びは外れでした", session="A")
         line = next(l for l in hint.splitlines() if "--mark" in l)
-        cmd = line[line.index('"'):].replace("<good|bad>", "bad")
+        cmd = line[line.index('"'):].replace("<good|bad|clear>", "bad")
         r = subprocess.run(cmd, shell=True, env=self.env, cwd=self.project, capture_output=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
         self.assertEqual([m["ref"] for m in self.log() if "fb" in m], [a])

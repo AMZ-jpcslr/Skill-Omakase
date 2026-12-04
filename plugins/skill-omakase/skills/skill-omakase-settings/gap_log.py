@@ -89,6 +89,10 @@ def _tool_calls(node):
 # The agent running Skill Omakase's own search, in either host's log format: router.py index find,
 # or the launcher in the state folder that runs it (find_command.py).
 SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b|" + re.escape(STATE_DIR.name) + r"[/\\]+find\.py\b(?![\"'\s]+--mark)")
+# The plugin's own record commands (a verdict, the history, the summary). A turn that ran one is
+# about Skill Omakase, whatever its words: it is neither a work request nor a no-fit.
+OWN_COMMAND = re.compile(r"router\.py[\s,\"'\\]*usage\b|" + r"feedback-v2[/\\]+mark\.py\b|"
+                         + re.escape(STATE_DIR.name) + r"[/\\]+find\.py[\"'\s]+--mark\b")
 
 # A skill counts as used when its instructions were read: the Skill tool, a file-reading tool
 # (Read), or a shell command that prints a file. A SKILL.md path in a listing, an existence check
@@ -159,6 +163,23 @@ def _call_reads(call, aliases=None):
         if READ_COMMAND.search(" " + part.strip()):
             found |= path_names(part, aliases)
     return found
+
+
+def _shell_commands(o):
+    for call in _tool_calls(o):
+        name = str(call.get("name") or call.get("type") or "").lower().removeprefix("functions.")
+        if name not in SHELL_TOOLS:
+            continue
+        args = call_args(call)
+        cmd = args.get("cmd", args.get("command", "")) if isinstance(args, dict) else args
+        if isinstance(cmd, list):
+            cmd = " ".join(str(word) for word in cmd)
+        if isinstance(cmd, str):
+            yield cmd
+
+
+def _own_command(o):
+    return any(OWN_COMMAND.search(cmd) for cmd in _shell_commands(o))
 
 
 def _searched(o):
@@ -264,6 +285,8 @@ def last_turn(path, keep_own=False, detail=False, aliases=None):
         if failed:
             reads = [(i, n) for i, n in reads if i is None or i not in failed]
         reads.extend(_calls(o, aliases))
+        if _own_command(o):
+            reads.append((None, {"skill-omakase-settings"}))
         searched = searched or _searched(o)
     opened = set().union(*(n for _, n in reads)) if reads else set()
     opened = opened if keep_own else opened - OWN

@@ -110,9 +110,9 @@ def mark_command(chat, request, state=None, host=None):
     python = Path(sys.executable).as_posix()
     path = launcher(state, feedback=True)
     if path is not None:
-        line = f'"{python}" "{path.as_posix()}" --mark <good|bad> --chat {chat} --request {request}'
+        line = f'"{python}" "{path.as_posix()}" --mark <good|bad|clear> --chat {chat} --request {request}'
     else:
-        line = f'"{python}" "{(HERE / "router.py").as_posix()}" usage mark <good|bad> --chat {chat} --request {request}'
+        line = f'"{python}" "{(HERE / "router.py").as_posix()}" usage mark <good|bad|clear> --chat {chat} --request {request}'
     return ("& " + line) if powershell(host) else line
 
 
@@ -149,24 +149,34 @@ def save_profiles(state, records):
     STORE["write_json"](state / RECORD_NAME, {"profiles": records})
 
 
-def _path_rule(p):
+def _path_rule(p, tail="/**"):
     """A Read rule for a folder: ~/ under the home folder, // for an absolute path (on Windows
-    C:\\x becomes //c/x, as Claude Code normalises paths before matching)."""
+    C:\\x becomes //c/x, as Claude Code normalises paths before matching). With tail "" it
+    is a rule for that one file."""
     p = Path(p)
     home = Path.home()
     if not p.is_relative_to(home):
         # Added roots are resolved. USERPROFILE can still contain a Windows 8.3 alias.
         home = home.resolve()
     if p.is_relative_to(home):
-        return f"Read(~/{p.relative_to(home).as_posix()}/**)"
-    return _absolute_path_rule(p)
+        return f"Read(~/{p.relative_to(home).as_posix()}{tail})"
+    return _absolute_path_rule(p, tail)
 
 
-def _absolute_path_rule(p):
+def _absolute_path_rule(p, tail="/**"):
     s = p.as_posix()
     if len(s) > 1 and s[1] == ":":
         s = "/" + s[0].lower() + s[2:]
-    return f"Read(/{s if s.startswith('/') else '/' + s}/**)"
+    return f"Read(/{s if s.startswith('/') else '/' + s}{tail})"
+
+
+def linked_read_rules(idx=None):
+    """Read rules for skills linked into a skill folder from elsewhere. Claude Code checks the
+    file a link points at, so a rule for the skill folder alone does not cover them. Only the
+    linked skill folder (or the one linked SKILL.md) is granted, never the folder around it."""
+    import runpy
+    idx = idx or runpy.run_path(str(HERE / "local_index.py"))
+    return [_path_rule(t, "/**" if is_dir else "") for t, is_dir in idx["linked_reads"]()]
 
 
 def wanted_rules(state, python=None):
@@ -175,6 +185,7 @@ def wanted_rules(state, python=None):
     idx = runpy.run_path(str(HERE / "local_index.py"))
     folders = [*idx["DEFAULT"], *idx["roots"]()]
     rules = list(dict.fromkeys(_path_rule(f) for f in folders))
+    rules += [r for r in linked_read_rules(idx) if r not in rules]
     python = Path(python or sys.executable).as_posix()
     path = launcher(state, python=python, sync=False)
     if path is not None:
@@ -245,6 +256,36 @@ def synchronize_search(state, python, path, *, feedback=False):
             save_profiles(state, records)
 
 
+def sync_linked_reads(state=None, idx=None):
+    """After the index changes, keep the read rules for linked skills in step with it, only while
+    `permissions on` is in effect for this settings file. Other rules are left as they are, and a
+    rule the user took out of settings.json is not put back."""
+    state = Path(state) if state else state_folder()
+    f = claude_settings_file()
+    key = os.path.normcase(str(f))
+    owned = profiles(state).get(key)
+    if not owned:
+        return []
+    idx = idx or runpy.run_path(str(HERE / "local_index.py"))
+    base = {_path_rule(p) for p in (*idx["DEFAULT"], *idx["roots"]())}
+    links = linked_read_rules(idx)
+    def plan(owned):
+        stale = [r for r in owned if r.startswith("Read(") and r not in base and r not in links]
+        return stale, [r for r in links if r not in owned]
+    if plan(owned) == ([], []):
+        return []
+    with STORE["locked"](state / "permissions.lock"):
+        records = profiles(state)
+        owned = records.get(key) or []
+        stale, missing = plan(owned)
+        if not owned or (not stale and not missing):
+            return []
+        allow = _load_settings(f).get("permissions", {}).get("allow", [])
+        added, _ = apply_rules(state, records, f, [r for r in owned if r in allow and r not in stale] + missing)
+        save_profiles(state, records)
+    return added
+
+
 def feedback_rules(state, python=None):
     python = Path(python or sys.executable).as_posix()
     path = launcher(state, python=python, sync=False, feedback=True)
@@ -254,6 +295,11 @@ def feedback_rules(state, python=None):
 def enable(state=None, python=None):
     state = Path(state) if state else state_folder()
     f = claude_settings_file()
+    try:
+        # Bring the index up to date first: skills linked in from elsewhere get rules of their own.
+        runpy.run_path(str(HERE / "auto_index.py"))["check"](runpy.run_path(str(HERE / "local_index.py")), prepare_only=True)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        pass
     with STORE["locked"](state / "permissions.lock"):
         rules, added = [], []
         for folder, wanted in ((state, wanted_rules(state, python)), (state / FEEDBACK_DIR, feedback_rules(state, python))):

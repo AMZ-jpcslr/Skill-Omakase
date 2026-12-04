@@ -116,6 +116,65 @@ def read_config(path):
         raise ValueError("invalid settings")
     return {**OPTIONAL,**d}
 
+def salvage_config(path):
+    """For a settings file that cannot be read: the valid settings found in it (none when it is not
+    JSON at all), and the broken file kept beside it as settings.json.broken, so a change made from
+    the chat ("turn it on for this project") repairs it instead of failing like the hook did."""
+    reject_link(path.parent)
+    reject_link(path)
+    try:
+        raw = path.read_bytes()[:65537]
+    except FileNotFoundError:
+        return {**OPTIONAL,**blank()}
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        d = None
+    c = {**OPTIONAL,**blank()}
+    if isinstance(d,dict):
+        for k,v in d.items():
+            if k=="projects":
+                if isinstance(v,list):
+                    c["projects"]=[x for x in v if isinstance(x,str) and Path(x).is_absolute()][:128]
+            elif k in ("all_projects","folderless",*OPTIONAL):
+                if type(v) is bool:
+                    c[k]=v
+            else:
+                c[k]=v  # a setting of a newer version is kept as it is
+    backup = path.with_name(path.name+".broken")
+    reject_link(backup)
+    backup.write_bytes(raw)
+    return c
+
+def broken_settings_notice(now=None):
+    """The hook cannot route with a settings file it cannot read. Say so to the user, at most once a
+    day, instead of staying silent; nothing else is done with the file."""
+    if os.environ.get("SKILL_OMAKASE_CHILD") or not config_problem(STATE) or not STATE.exists():
+        return {}
+    now=time.time() if now is None else now
+    mark=STATE.parent/"settings-notice.json"
+    try:
+        if mark.is_file() and not mark.is_symlink() and now-float(json.loads(mark.read_text(encoding="utf-8")).get("at",0))<86400:
+            return {}
+    except (OSError,ValueError,AttributeError,TypeError):
+        pass
+    try:
+        save_config(mark,{"at":now})
+    except (OSError,ValueError):
+        return {}
+    return {"systemMessage":f"Skill Omakase: 設定ファイル {STATE} を読めないため、スキルの自動選択が止まっています。"
+            "「Skill Omakaseをこのプロジェクトで有効にして」のように設定し直すと、読める設定を残して作り直します（壊れたファイルは settings.json.broken に残します）。"}
+
+def config_problem(path):
+    """A short reason when the settings file exists but cannot be used, else None."""
+    try:
+        read_config(path)
+        return None
+    except ValueError as err:
+        return "not JSON" if isinstance(err,json.JSONDecodeError) else str(err)
+    except OSError as err:
+        return type(err).__name__
+
 def save_config(path, data):
     reject_link(path.parent)
     reject_link(path)
@@ -171,10 +230,10 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
 
 _NOTICE=[]
 
-FEEDBACK = re.compile(
-    r"スキル(?:選び|選択)?.{0,28}(?:外れ|合って|合わな|間違|よかった|良かった|正解|不適切)"
-    r"|\b(?:last|previous|that|this)\s+skill(?:\s+(?:pick|choice|selection))?\b.{0,24}"
-    r"\b(?:wrong|right|correct|incorrect|good|bad|fit|matched)\b|\busage\s+mark\b", re.I)
+# A prompt that talks about skills or a verdict on them may be a verdict on the last pick, in any
+# wording ("あのスキルはイマイチだった", "wrong skill, use the other one"). Which it is, is left to the
+# agent: the hook only adds how to save one, and routes the prompt as it would any other.
+ABOUT_PICKS = re.compile(r"スキル|評価|\bskills?\b|\b(?:verdict|rating)\b|\busage\s+mark\b", re.I)
 HISTORY_REQUEST = re.compile(r"^(?:usage\s+history\b|(?:直近の|最近の|この会話の)?(?:スキル選択|スキル選び|評価)の?履歴(?:を(?:見せて|確認|表示))?[。？！!?]?$)", re.I)
 
 def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
@@ -211,25 +270,32 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
         cmd = f'{prefix}"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" usage history --chat {tag}'
         return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext":
                 "この会話の選択履歴を確認するコマンド: " + cmd}}
-    feedback = bool(c.get("record_gaps", True) and e.get("session_id")
-                    and not OPT_OUT.search(clean) and FEEDBACK.search(clean))
-    # Capture the target before routing any new work in a mixed prompt.
-    if feedback:
-        target = session_state(e["session_id"])[1].get("last_turn")
-    clauses = re.split(r"[。！？!?\n]+|\.\s+|[,、;]\s*|\s+and\s+", clean, flags=re.I) if feedback else []
-    only_rating = feedback and all(FEEDBACK.search(part) or not idx["OPEN"]["work_clauses"](part)
-                                   for part in clauses if part.strip())
-    out = {} if only_rating else route_prompt(e, c, idx, prompt, clean, show_summary)
-    if feedback:
+    about = bool(c.get("record_gaps", True) and e.get("session_id") and not OPT_OUT.search(clean))
+    if about:
+        d = session_state(e["session_id"])[1]
+        # Capture the target before routing any new work in a mixed prompt.
+        target = d.get("last_turn")
+        names = [n for n in d.get("last_names") or () if isinstance(n, str) and len(n) > 2]
+        # Right after a verdict was saved, a reply that is not work ("やっぱり合っていました",
+        # "actually it was fine") may correct it, whatever words it uses.
+        about = bool(ABOUT_PICKS.search(clean)
+                     or any(re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", clean, re.I) for n in names)
+                     or (d.get("after_verdict") and not idx["OPEN"]["work_clauses"](prompt)))
+    out = route_prompt(e, c, idx, prompt, clean, show_summary)
+    if about:
         tag = read_usage_module()["chat_tag"](e["session_id"])
         if isinstance(target, str) and re.fullmatch(r"[a-f0-9]{12}", target):
             cmd = read_find_module()["mark_command"](tag, target, STATE.parent)
-            hint = ("【Skill Omakaseの評価】直前の選択への評価なら、外れは bad、合っていたら good に置き換えて実行する。"
+            hint = ("【Skill Omakaseの評価】この発言が直前のスキル選びへの評価・訂正・取り消しのときだけ、"
+                    "外れなら bad、合っていたら good、評価の取り消しなら clear に置き換えて実行する（評価でなければ実行しない）。"
                     "特定スキルの評価には --skill <名前> を付ける。結果に marked があれば保存済み、error は未保存と伝える: " + cmd)
+        elif not idx["OPEN"]["work_clauses"](prompt):
+            hint = "【Skill Omakaseの評価】スキル選びへの評価なら、この会話の直前の評価対象を特定できないため、評価は未保存。"
         else:
-            hint = "【Skill Omakaseの評価】この会話の直前の評価対象を特定できないため、評価は未保存。"
-        block = out.setdefault("hookSpecificOutput", {"hookEventName": EVENT})
-        block["additionalContext"] = (block.get("additionalContext", "") + "\n" + hint).strip()
+            hint = ""
+        if hint:
+            block = out.setdefault("hookSpecificOutput", {"hookEventName": EVENT})
+            block["additionalContext"] = (block.get("additionalContext", "") + "\n" + hint).strip()
     return out
 
 
@@ -334,7 +400,12 @@ def route_prompt(e, c, idx, prompt, clean, show_summary):
     return {"hookSpecificOutput":{"hookEventName":EVENT,"additionalContext":txt}}
 
 def settings(path, cmd, flag, cwd):
-    c=read_config(path)
+    problem=config_problem(path)
+    if problem and cmd=="status":
+        kind, root=scope(cwd)
+        return {"settings_error":problem,"settings_file":str(path),"current_scope":kind,"current_active":False,
+                "fix":"Any on/off command rewrites the file from the valid settings in it; the broken file is kept as settings.json.broken."}
+    c=salvage_config(path) if problem else read_config(path)
     kind, root=scope(cwd)
     if cmd=="off":
         # Turning routing off keeps the display preference for the next time it is turned on.
@@ -359,7 +430,7 @@ def settings(path, cmd, flag, cwd):
             forget_picks()
     if cmd!="status":
         save_config(path,c)
-    result = dict(c,current_scope=kind,current_active=active(kind,root,c),
+    result = dict(c,**({"repaired":problem} if problem else {}),current_scope=kind,current_active=active(kind,root,c),
                 current_project=str(root) if root is not None else None,
                 current_project_enabled=kind=="project" and root in map(Path,c["projects"]))
     if cmd in ("project", "all-projects", "folderless") and flag == "on" and not os.environ.get("SKILL_OMAKASE_NO_AUTO_INDEX"):
@@ -577,7 +648,7 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_turn","last_picks","opt_out") if k in d}}
+           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_turn","prev_turn","after_verdict","last_picks","opt_out") if k in d}}
         fd,tmp=tempfile.mkstemp(dir=f.parent,prefix=f.name+".",suffix=".tmp")
         try:
             with os.fdopen(fd,"w",encoding="utf-8") as h:
@@ -630,6 +701,9 @@ def remember(session_id,paths,new_turn=False,names=(),key=None):
         d["last_names"],d["last_key"]=list(dict.fromkeys(names))[:30],key
         # Each request gets its own id, so the same words sent again later are a new turn, while
         # a turn that ends twice (background work finishing) is still recorded once.
+        if d.get("last_turn"):
+            d["prev_turn"]=d["last_turn"]
+        d.pop("after_verdict",None)
         d["last_turn"]=secrets.token_hex(6)
     else:
         d["last_listed"]=list(dict.fromkeys(d.get("last_listed",[])+list(paths)))
@@ -753,10 +827,20 @@ def stop_response(raw,c):
     turn=gap["last_turn"](path,keep_own=True,detail=True,aliases=aliases) if isinstance(path,str) and path else (None,set(),False)
     d={}
     try:
-        _,d=session_state(e.get("session_id"))
+        f,d=session_state(e.get("session_id"))
         usage["record"](e,turn,d,idx,skip,host,turn_key,gap)
+        if f is not None and turn[1]&gap["OWN"]:
+            # A turn that saved a verdict or changed settings is not a request to rate: the next
+            # verdict in words ("it was right after all") is for the request before it.
+            if d.get("last_key")==turn_key(turn[0]) and d.get("prev_turn"):
+                d["last_turn"]=d.pop("prev_turn")
+                d["last_key"]=None
+            d["after_verdict"]=True
+            save_session(f,d)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         pass
+    if turn[1]&gap["OWN"]:
+        return {}  # a turn about Skill Omakase itself (a verdict, settings) is not a no-fit
     return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]),
                          turn_id=d.get("last_turn") if d.get("last_key")==turn_key(turn[0]) else None)
 
@@ -832,7 +916,7 @@ def main():
             raw=sys.stdin.buffer.read(LIMIT+1)
             out=response(raw,read_config(STATE))
         except (OSError,ValueError,RuntimeError):
-            out={}
+            out=broken_settings_notice()
         print(json.dumps(out,ensure_ascii=True))
         return 0
     if a.cmd=="stop":

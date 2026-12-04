@@ -157,6 +157,45 @@ class AutoIndex(unittest.TestCase):
             f.write("more\n")
         self.assertEqual(self.A["check"](self.L, [str(p)])["walked"], ["filler-07"])
 
+    def link(self, target, alias):
+        try:
+            os.symlink(target, alias, target_is_directory=target.is_dir())
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot make a link here")
+
+    def test_linked_skill_folders_are_indexed_and_followed(self):
+        outside = Path(self.tmp.name) / "repo"
+        write_skill(outside, "linked-writer", "Polish business letters.")
+        write_skill(outside / "linked-writer", "nested-helper", "Check letter tone.")
+        self.link(outside / "linked-writer", self.skills / "linked-writer")
+        # A link back up the tree, a second link to the same folder and a broken link are not walked.
+        self.link(self.skills, self.skills / "loop")
+        self.link(outside / "linked-writer", self.skills / "again")
+        self.link(outside / "gone", self.skills / "broken")
+        self.link(self.home, self.skills / "home")
+        self.A["check"](self.L)
+        rows = self.L["read_json"](self.L["INDEX"], {})["records"]
+        found = {r["name"]: r["path"] for r in rows}
+        self.assertEqual(len(rows), 32)
+        # Offered by the path it was reached by (the root is spelled out in full, as on Windows a
+        # short 8.3 temp folder name is), not by where the link points.
+        self.assertEqual(found["linked-writer"], str(self.skills.resolve() / "linked-writer" / "SKILL.md"))
+        self.assertIn("nested-helper", found)
+        # An edit in the linked folder is noticed with the next prompt.
+        time.sleep(0.02)
+        write_skill(outside, "linked-writer", "Polish and proofread business letters.")
+        self.assertIn("linked-writer", self.A["check"](self.L)["walked"])
+        self.assertIn("proofread", next(r["description"] for r in self.L["read_json"](self.L["INDEX"], {})["records"]
+                                        if r["name"] == "linked-writer"))
+
+    def test_linked_skill_file_is_indexed(self):
+        outside = Path(self.tmp.name) / "notes"
+        source = write_skill(outside, "kept-elsewhere", "Summarise meeting notes.")
+        (self.skills / "kept-elsewhere").mkdir()
+        self.link(source, self.skills / "kept-elsewhere" / "SKILL.md")
+        self.A["check"](self.L)
+        self.assertIn("kept-elsewhere", self.names())
+
     def test_daily_walk_and_format_change_walk_whole(self):
         self.A["check"](self.L)
         self.assertEqual(self.A["check"](self.L, now=time.time() + 2 * 86400)["walked"], "whole")
