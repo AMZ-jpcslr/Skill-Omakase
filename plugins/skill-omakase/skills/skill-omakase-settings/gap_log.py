@@ -88,7 +88,7 @@ def _tool_calls(node):
 
 # The agent running Skill Omakase's own search, in either host's log format: router.py index find,
 # or the launcher in the state folder that runs it (find_command.py).
-SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b|" + re.escape(STATE_DIR.name) + r"[/\\]+find\.py\b")
+SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b|" + re.escape(STATE_DIR.name) + r"[/\\]+find\.py\b(?![\"'\s]+--mark)")
 
 # A skill counts as used when its instructions were read: the Skill tool, a file-reading tool
 # (Read), or a shell command that prints a file. A SKILL.md path in a listing, an existence check
