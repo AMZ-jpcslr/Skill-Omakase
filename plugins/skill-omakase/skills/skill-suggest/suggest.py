@@ -113,6 +113,7 @@ def read_prompts(since, budget):
             continue
     if not out:
         # Older or trimmed installs: the session transcripts hold the user's turns too.
+        # (Claude Code's history shows pasted text as a placeholder, so the two are not mixed.)
         for path in recent_files(CLAUDE_HOME / "projects", "*/*.jsonl", since):
             for raw in jsonl(path, budget):
                 if b'"type":"user"' not in raw.replace(b" ", b""):
@@ -135,20 +136,19 @@ def read_prompts(since, budget):
                 codex.append(("codex", t, None, o["text"]))
         except (ValueError, AttributeError):
             continue
-    if not codex:
-        # history.persistence may be off; the session logs still hold the user's turns.
-        for path in recent_files(CODEX_HOME / "sessions", "**/*.jsonl", since):
-            for raw in jsonl(path, budget):
-                if b'"user_message"' not in raw:
-                    continue
-                try:
-                    o = json.loads(raw)
-                    p = o.get("payload") or {}
-                    t = when(o.get("timestamp"))
-                    if p.get("type") == "user_message" and t and t >= since and isinstance(p.get("message"), str):
-                        codex.append(("codex", t, None, p["message"]))
-                except (ValueError, AttributeError):
-                    continue
+    # history.persistence may be off for some chats; the session logs hold the user's turns too.
+    for path in recent_files(CODEX_HOME / "sessions", "**/*.jsonl", since):
+        for raw in jsonl(path, budget):
+            if b'"user_message"' not in raw:
+                continue
+            try:
+                o = json.loads(raw)
+                p = o.get("payload") or {}
+                t = when(o.get("timestamp"))
+                if p.get("type") == "user_message" and t and t >= since and isinstance(p.get("message"), str):
+                    codex.append(("codex", t, None, p["message"]))
+            except (ValueError, AttributeError):
+                continue
     out += codex
     seen, unique = set(), []
     for host, t, project, text in sorted(out, key=lambda x: x[1], reverse=True):

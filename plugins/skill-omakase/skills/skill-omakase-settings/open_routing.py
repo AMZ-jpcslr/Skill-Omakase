@@ -88,6 +88,15 @@ def is_request(part):
 
 KEEP_AS_IS=re.compile(r"(?:変え|変更し|触ら|残さ|含め|し)ない|維持|保持|そのまま|禁止|不要")
 
+def limit_only(clause):
+    """A clause that only limits the work ("既存のリンクは変更しないで", "don't touch the API"),
+    with no request of its own beyond what it forbids or keeps."""
+    clause=clause.strip(" 。.!！")
+    if not clause:return False
+    if not (JP_PROHIBIT.search(clause) or KEEP_AS_IS.search(clause) or NOT_REQUEST.search(clause)):return False
+    # "…しないで、代わりに…して" asks for other work too.
+    return not re.search(r"代わりに|かわりに|instead",clause)
+
 def work_clauses(text):
     clean=FENCE.sub(" ",normalize(text))
     if re.search(r"(?:^|[。\n])\s*(?:今回は[、,\s]*)?(?:(?:自動選択|ルーター|スキル)(?:は|を)?(?:不要|使わないで(?:ください)?))(?=\s*(?:[。.!！\n、,]|$))",QUOTE.sub(" ",clean)):
@@ -122,6 +131,16 @@ def work_clauses(text):
             head,*tail=re.split(r"[、,]\s*(?=(?:公開|共有|コミット|プッシュ|push|既存ファイル|(?:日本語の)?(?:文体|語調|言い回し)))",part,maxsplit=1)
             if tail and (KEEP_AS_IS.search(tail[0]) or NOT_REQUEST.search(tail[0])):
                 part=head
+            else:
+                # Any limit added after the request ("…を修正して、既存のリンクは変更しないで",
+                # "…を書いて、見出しはそのまま") belongs to that request: the clauses after the
+                # first comma that only limit the work are dropped, and the request is routed.
+                pieces=re.split(r"\s*[、,]\s*",part)
+                for k in range(1,len(pieces)):
+                    head,rest="、".join(pieces[:k]),pieces[k:]
+                    if all(limit_only(x) for x in rest) and is_request(head) and not refused(head):
+                        part=head
+                        break
             part=HEADING.sub("",part)
             if (is_request(part) or video_operation(part) in {"video-explain","video-extract","video-extract-audio","video-extract-frames","video-frames-ocr"} or OUTPUT_LABEL.fullmatch(section) and OUTPUT_VERB.search(part)) and (not refused(part) or video_operation(part)=="video-explain"):
                 # A bare verb ("Please assess.") works on what the sentence before it names.

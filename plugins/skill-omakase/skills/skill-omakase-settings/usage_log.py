@@ -26,6 +26,7 @@ the record and removes it. skill-suggest reads it for its suggestions.
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,7 @@ import runpy
 import secrets
 import stat
 import sys
+import time
 import unicodedata
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +44,9 @@ STORE = runpy.run_path(str(HERE / "store.py"))
 LOG = STATE_DIR / "usage.jsonl"
 MARK = STATE_DIR / "usage-state.json"
 LOCK = STATE_DIR / "usage.lock"
+# Which conversation the user wrote in last, so `usage mark` applies to that conversation's request.
+CHAT = STATE_DIR / "usage-chat.json"
+CHAT_FRESH = 1800
 EXPORTS = STATE_DIR / "exports"
 KEEP_DAYS = 180
 MAX_ENTRIES = 5000
@@ -123,6 +128,40 @@ def _append(row):
     STORE["append_line"](LOG, row, _since(), keep, 1_500_000)
 
 
+def chat_tag(session_id):
+    """A short one-way tag of the conversation id; the id itself is not stored."""
+    if not session_id:
+        return None
+    return hashlib.sha256(str(session_id).encode()).hexdigest()[:10]
+
+
+def note_chat(session_id):
+    """Called for each request the routing hook sees: the conversation the user is writing in now."""
+    tag = chat_tag(session_id)
+    if not tag:
+        return
+    try:
+        if json.loads(CHAT.read_text(encoding="utf-8")).get("c") == tag:
+            os.utime(CHAT)
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        STORE["write_json"](CHAT, {"c": tag})
+    except OSError:
+        pass
+
+
+def _current_chat():
+    try:
+        if time.time() - CHAT.stat().st_mtime > CHAT_FRESH:
+            return None
+        c = json.loads(CHAT.read_text(encoding="utf-8")).get("c")
+        return c if isinstance(c, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def outcome(offered, used, searched=False):
     if used:
         return "hit" if set(used) & set(offered) else "found_by_search" if searched else "found_elsewhere"
@@ -148,15 +187,16 @@ def record(event, turn, session, idx, skip, host, turn_key, gap, today=None):
     clauses = idx["OPEN"]["work_clauses"](prompt)
     if not clauses:
         return None
-    rid = key + "-" + str(event.get("session_id"))[:40]
+    rid = key + "-" + str(session.get("last_turn") or "") + "-" + str(event.get("session_id"))[:40]
     try:
         with STORE["locked"](LOCK):
-            return _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today)
+            return _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today,
+                                chat_tag(event.get("session_id")))
     except TimeoutError:
         return None
 
 
-def _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today):
+def _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap, today, chat=None):
     """The duplicate check and the append, as one step under the lock: conversations ending at the
     same moment each get their line, and a turn that ends twice gets one."""
     mark = _read_mark()
@@ -170,6 +210,7 @@ def _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap,
     typed = {m.group(1).lower() for m in gap["INVOKED"].finditer(clean)}
     named = [x for x in _names(sorted(typed)) if x in used or x in offered]
     entry = {"d": (today or _today()).isoformat(), "h": host, "id": secrets.token_hex(4),
+             **({"c": chat} if chat else {}),
              "o": offered, "u": used, "n": named, "r": outcome(offered, used, searched),
              "w": gap["content_terms"](" ".join(clauses), idx)}
     _append(entry)
@@ -186,7 +227,7 @@ def prune():
 
 
 def forget():
-    for p in (LOG, MARK):
+    for p in (LOG, MARK, CHAT):
         try:
             p.unlink()
         except OSError:
@@ -194,8 +235,12 @@ def forget():
 
 
 def mark(verdict, skill=None, today=None):
-    """The user's verdict on the latest recorded pick (or on one skill of it)."""
+    """The user's verdict on the latest recorded pick (or on one skill of it) of the conversation
+    the user wrote in last; when that is not known, the latest pick of any conversation."""
     entries, _ = read_all(today)
+    chat = _current_chat()
+    if chat:
+        entries = [e for e in entries if e.get("c") == chat]
     if not entries:
         return {"error": "nothing_recorded"}
     last = entries[-1]
@@ -234,7 +279,11 @@ def summarize(entries, marks):
                 per[s]["marked_" + m["fb"]] += 1
     found = out["hit"] + out["found_by_search"]
     used_turns = found + out["found_elsewhere"]
-    offered_turns = used_turns + out["passed_over"]
+    # Requests where Skill Omakase offered skills or searched; a skill used where nothing was
+    # offered (found_elsewhere with no `o`) is not one of them.
+    offered = [e for e in entries if e["o"] or e["r"] in ("found_by_search", "passed_over")]
+    offered_turns = len(offered)
+    used_offered = sum(1 for e in offered if e["u"])
     skills = [dict(skill=s, **c) for s, c in per.items()]
     skills.sort(key=lambda r: (-r.get("used", 0), -r.get("offered", 0), r["skill"]))
     return {
@@ -248,7 +297,7 @@ def summarize(entries, marks):
         # by its own search.
         "offered_when_used": round(found / used_turns, 2) if used_turns else None,
         # Of the requests something was offered for, how often a skill was used at all.
-        "used_when_offered": round(used_turns / offered_turns, 2) if offered_turns else None,
+        "used_when_offered": round(used_offered / offered_turns, 2) if offered_turns else None,
         "verdicts": dict(Counter(m["fb"] for m in marks)),
         "skills": skills,
     }

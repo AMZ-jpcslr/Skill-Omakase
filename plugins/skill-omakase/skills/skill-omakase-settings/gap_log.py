@@ -410,7 +410,7 @@ def _notice(entry, today):
     return None
 
 
-def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today=None, turn=None):
+def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today=None, turn=None, turn_id=None):
     """Stop hook: append the last request when no skill was used for it. Returns the hook
     output: {} or a one-line notice for the user. `turn` is last_turn's result when the
     caller has already read the transcript."""
@@ -432,7 +432,8 @@ def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today
     if not words:
         return {}
     # A turn can end more than once (background work finishing); it is recorded once.
-    key = hashlib.sha256((str(event.get("session_id")) + "\0" + clean).encode()).hexdigest()[:20]
+    # The routing hook's id for the request tells the same words sent again apart from it.
+    key = hashlib.sha256((str(event.get("session_id")) + "\0" + str(turn_id or "") + "\0" + clean).encode()).hexdigest()[:20]
     today = today or datetime.now(timezone.utc).astimezone().date()
     entry = {"d": today.isoformat(), "h": host, "w": words}
     try:

@@ -1,5 +1,6 @@
 """Claude Code packaging and host-specific hook wording; temporary HOME only."""
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -60,7 +61,8 @@ class ClaudeCodeHost(unittest.TestCase):
         self.assertIn("- readme:", txt)
         self.assertIn("【候補の扱い】", txt)
         self.assertNotIn("【スキル判断の作業ログ】", txt)
-        self.assertNotIn("Codex", txt)
+        # Paths in the search command (C:/Users/x/Documents/Codex/...) are not wording for a host.
+        self.assertNotIn("Codex", re.sub(r'"[^"]*"', "", txt))
 
     def add_indexed_skill(self):
         self.add_unrelated_skills()
