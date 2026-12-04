@@ -15,7 +15,7 @@ disable-model-invocation: true
 - 返答の最後に使ったスキルを、依頼のどの作業に使ったかの一言つきで1行に出す表示（`Skill Omakase: pdf（請求書PDFの表の抜き出し）`）をオン/オフ: `router.py show-picks on` / `router.py show-picks off`。初期状態はオン。`router.py off` をしても、この設定は保たれる。
 - 使われ方の記録をオン/オフ: `router.py record on` / `router.py record off`（`record-gaps` と同じ）。オフにすると、会話ごとのメモに残る「使ったスキルとその作業」も消える。初期状態はオン。自動選択がオンのフォルダで、作業の依頼ごとに、日時・Claude CodeかCodexか・渡した候補の名前・実際に開いたスキルの名前・結果（候補を使った／自分で検索して使った／候補にないスキルを使った／使わなかった）・内容の語を `usage.jsonl` に、どのスキルも使わなかった依頼の日付と語を `no-fit.jsonl` に残す（どちらも設定の隣）。skill-suggest のおすすめに使う。依頼の本文は残さず、PCの外へは送らない。オフにするとそれまでの記録も消える。`router.py off` をしても、この設定は保たれる。
 - 記録の確認と共有: 「使われ方の記録を見せて」には `router.py usage`（`--days 1-180`、既定60日）。結果別の件数、`offered_when_used`（使ったスキルを Skill Omakase が渡していた割合）、スキルごとの `offered`・`used`・`used_when_offered`・`used_not_offered`・`marked_bad` を短く伝える。「記録を書き出して」「開発者に送りたい」には `router.py usage export` を実行し、`file` の場所と含まれるもの（`includes`）を伝える。内容の語は既定で含めない。利用者が語も含めると言ったときだけ `--words` を付ける。スキル名に人に見せたくないものがあれば、送る前にファイルを確かめるよう添える。ファイルはこのPCに書くだけで、送るのは利用者自身。
-- 「さっきのスキル選びは外れ／合っていた」と言われたら `router.py usage mark bad` / `router.py usage mark good`。特定のスキルのことなら `--skill <名前>` を付ける。フックが渡した場合は `--chat <符号>` を付ける。会話の判定には呼び出し元の環境変数も使う。conversation_required が返ったら、対象の会話を特定できず評価を保存していないと伝える。記録がない（`error: nothing_recorded`）ときはそう伝える。記録を消したいだけなら `router.py usage forget`。
+- 「さっきのスキル選びは外れ／合っていた」と言われたら `router.py usage mark bad` / `router.py usage mark good`、評価の取り消しなら `router.py usage mark clear`。特定のスキルのことなら `--skill <名前>` を付ける。フックが渡した場合は `--chat <符号>` を付ける。会話の判定には呼び出し元の環境変数も使う。conversation_required が返ったら、対象の会話を特定できず評価を保存していないと伝える。記録がない（`error: nothing_recorded`）ときはそう伝える。記録を消したいだけなら `router.py usage forget`。
 - 検索語の自動作成をオン/オフ: `router.py auto-keywords on` / `router.py auto-keywords off`（下の「導入済みスキルの索引」を参照）。
 - すべてを無効: `router.py off`。個別登録も削除する。「両モードだけオフ」なら個別にオフにする。
 設定の変更は利用者が明示したときだけ行い、曖昧なら状態を返すか確認する。設定の反映とフックの信頼は別。レビューを回避しない。スクリプトが失敗したら設定が変わったと言わない。確認は処理結果に従い、依頼やファイルをこのスクリプトに渡さない。
@@ -29,3 +29,4 @@ disable-model-invocation: true
 - 「検索語を今すぐ作って」「キーワードも作って」など明示されたときは `router.py index refresh --keywords` を呼ぶ。件数が多いと数分かかり、利用枠を使うことを先に伝える。進み具合は標準エラーに出る。`--limit <件数>` で一度に作る件数を絞れる。結果の `keywords_failed` が0でなければ、失敗した件数をそのまま伝える。`keywords_error` が返ったときはキーワードが1件も作られていないので、その理由（claude も codex も見つからない場合は環境変数 CLAUDE_EXE または CODEX_EXE で場所を指定できる）を伝える。
 - `router.py index status` の `auto` で、自動作成がオンか（`keywords_auto`）、作成中の進み具合（`keywords_running` の done/total）、最後の結果（`keywords_last_run`）を確認できる。
 - 「スキルを診断して」と明示されたら `router.py doctor` を実行する。読み方と直し案の出し方は skill-suggest の SKILL.md の「スキルの健康診断」に従う。SKILL.md は書き換えない。
+- `status` が `settings_error` を返したら、設定ファイルを読めず自動選択が止まっていると伝える。オン・オフの設定コマンドを実行すると、読める設定を残して作り直す（壊れたファイルは settings.json.broken に残る）。
