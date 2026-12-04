@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import time
 import unittest
+os.environ.pop("SKILL_OMAKASE_STATE_DIR", None)  # each test uses its own state folder under its own HOME
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_review_fixes as trf  # noqa: E402
@@ -82,6 +84,25 @@ class UsageRecord(trf.Base):
         self.assertEqual([m["ref"] for m in marks], [a])
         self.assertNotIn(b, [m["ref"] for m in marks])
         self.assertNotIn("A", json.dumps(self.log()[0]["c"]))  # a one-way tag, not the id
+
+    def test_the_feedback_hint_gives_a_command_that_saves_the_verdict(self):
+        self.router("index", "refresh")
+        self.read("A", QUERY + " For contract A.")
+        self.read("B", QUERY + " For letter B.")
+        a = self.log()[-2]["id"]
+        hint = self.prompt("さっきのスキル選びは外れでした", session="A")
+        line = next(l for l in hint.splitlines() if "--mark" in l)
+        cmd = line[line.index('"'):].replace("<good|bad>", "bad")
+        r = subprocess.run(cmd, shell=True, env=self.env, cwd=self.project, capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+        self.assertEqual([m["ref"] for m in self.log() if "fb" in m], [a])
+        # The allow rule that `permissions on` adds covers this command too.
+        rules = self.router("permissions", "status")["rules"]
+        bash = next(x for x in rules if x.startswith("Bash("))
+        self.assertTrue(cmd.startswith(bash[len("Bash("):-len("*)")]), (bash, cmd))
+        # Saving a verdict is not a search of the skills.
+        G = runpy.run_path(str(CORE / "gap_log.py"))
+        self.assertFalse(G["SEARCHED"].search(cmd))
 
     def test_the_same_words_sent_again_are_a_new_turn(self):
         self.router("index", "refresh")

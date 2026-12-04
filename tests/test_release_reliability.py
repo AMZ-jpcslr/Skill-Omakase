@@ -7,6 +7,7 @@ import runpy
 from unittest.mock import patch
 
 import test_review_fixes as fixture
+os.environ.pop("SKILL_OMAKASE_STATE_DIR", None)  # each test uses its own state folder under its own HOME
 
 
 class Permissions(fixture.Base):

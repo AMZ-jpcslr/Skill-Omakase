@@ -202,7 +202,15 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     if (c.get("record_gaps", True) and e.get("session_id") and not OPT_OUT.search(clean)
             and re.search(r"スキル選び|スキル選択.{0,20}(?:外れ|合って|評価)|usage\s+mark|last skill pick", clean, re.I)):
         tag = read_usage_module()["chat_tag"](e["session_id"])
-        hint = f"利用者がスキル選択の評価を頼んだ場合、usage mark の引数に --chat {tag} を付ける。"
+        # The whole command, not only its argument: the settings skill that knows router.py is
+        # manual-only, so without it the agent has nothing to run.
+        try:
+            cmd = read_find_module()["mark_command"](tag, STATE.parent)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            cmd = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" usage mark <good|bad> --chat {tag}'
+        hint = ("【Skill Omakaseの評価】利用者がこの会話の直前のスキル選びを「外れ」「合っていた」と評価したときだけ、"
+                "外れなら bad、合っていたなら good にして次を1回実行し、記録したことを短く伝える"
+                "（特定のスキルのことなら --skill <名前> を足す）: " + cmd)
         block = out.setdefault("hookSpecificOutput", {"hookEventName": EVENT})
         block["additionalContext"] = (block.get("additionalContext", "") + "\n" + hint).strip()
     return out

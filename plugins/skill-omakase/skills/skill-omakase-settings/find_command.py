@@ -34,12 +34,14 @@ def state_folder():
 
 
 def _launcher_text(router, python):
-    return ("# Written by Skill Omakase. Runs `router.py index find` of the installed plugin.\n"
+    return ("# Written by Skill Omakase. Runs `router.py index find` of the installed plugin, or\n"
+            "# `router.py usage mark` (the user's verdict on a pick) when the first argument is --mark.\n"
             "# Rewritten when the plugin or Python moves; safe to delete.\n"
             f"# python: {python}\n"
             "import runpy, sys\n"
             f"ROUTER = {json.dumps(router)}\n"
-            "sys.argv = [ROUTER, 'index', 'find', *sys.argv[1:]]\n"
+            "args = sys.argv[1:]\n"
+            "sys.argv = [ROUTER, 'usage', 'mark', *args[1:]] if args[:1] == ['--mark'] else [ROUTER, 'index', 'find', *args]\n"
             "runpy.run_path(ROUTER, run_name='__main__')\n")
 
 
@@ -91,6 +93,18 @@ def command(arg="<task>", state=None, host=None):
         line = f'"{python}" "{path.as_posix()}" "{arg}"'
     else:
         line = f'"{python}" "{(HERE / "router.py").as_posix()}" index find "{arg}"'
+    return ("& " + line) if powershell(host) else line
+
+
+def mark_command(chat, state=None, host=None):
+    """The command that saves the user's verdict ("the last pick was wrong") for one conversation,
+    through the same launcher as the search, so the one allow rule covers both."""
+    python = Path(sys.executable).as_posix()
+    path = launcher(state)
+    if path is not None:
+        line = f'"{python}" "{path.as_posix()}" --mark <good|bad> --chat {chat}'
+    else:
+        line = f'"{python}" "{(HERE / "router.py").as_posix()}" usage mark <good|bad> --chat {chat}'
     return ("& " + line) if powershell(host) else line
 
 
