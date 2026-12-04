@@ -64,6 +64,7 @@ class RC2(fixture.Base):
         env = self.router("environment")
         mark = Path(env["feedback_launcher"]["path"])
         self.assertTrue(mark.is_file())
+        self.assertEqual(env["feedback_launcher"]["version"], env["current"]["version"])
         self.assertIn("--mark *", str(self.router("permissions", "status")["rules"]))
         Path(env["search_launcher"]["path"]).write_text("raise SystemExit(2)\n")
         saved = subprocess.run(fixture.PY + [str(mark), "--mark", "bad", *args], env=self.env,
