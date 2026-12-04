@@ -43,6 +43,23 @@ class Permissions(fixture.Base):
         self.assertNotIn(rule, json.loads((self.home / ".claude/settings.json").read_text())["permissions"]["allow"])
         self.assertIn(rule, json.loads(b.read_text())["permissions"]["allow"])
 
+    def test_removing_root_cleans_an_owned_legacy_absolute_rule(self):
+        root = (self.home / "extra").resolve()
+        root.mkdir()
+        self.router("index", "add-root", str(root))
+        absolute = root.as_posix()
+        if os.name == "nt":
+            absolute = "/" + root.drive[0].lower() + absolute[2:]
+        rule = f"Read(/{absolute}/**)"
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        user_rule = "Read(~/extra/**)"
+        settings.write_text(json.dumps({"permissions": {"allow": [rule, user_rule]}}))
+        legacy = {"enabled": True, "settings": str(settings), "rules": [rule]}
+        (self.state / "permissions.json").write_text(json.dumps(legacy))
+        self.router("index", "remove-root", str(root))
+        self.assertEqual(json.loads(settings.read_text())["permissions"]["allow"], [user_rule])
+
 
 class Index(fixture.Base):
     def test_old_version_keeps_its_cache_and_keywords(self):
@@ -101,7 +118,7 @@ class Index(fixture.Base):
                 policy.write_text("policy: {allow_implicit_invocation: false}")
                 self.prompt(fixture.QUERY)
                 index = json.loads((self.state / "skill-index-v5.json").read_text(encoding="utf-8"))
-                row = next(r for r in index["records"] if Path(r["path"]) == md)
+                row = next(r for r in index["records"] if Path(r["path"]) == md.resolve())
                 self.assertTrue(row["manual"])
 
 

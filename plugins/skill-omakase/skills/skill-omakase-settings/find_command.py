@@ -132,11 +132,15 @@ def _path_rule(p):
     C:\\x becomes //c/x, as Claude Code normalises paths before matching)."""
     p = Path(p)
     home = Path.home()
-    try:
-        rel = p.relative_to(home)
-        return f"Read(~/{rel.as_posix()}/**)"
-    except ValueError:
-        pass
+    if not p.is_relative_to(home):
+        # Added roots are resolved. USERPROFILE can still contain a Windows 8.3 alias.
+        home = home.resolve()
+    if p.is_relative_to(home):
+        return f"Read(~/{p.relative_to(home).as_posix()}/**)"
+    return _absolute_path_rule(p)
+
+
+def _absolute_path_rule(p):
     s = p.as_posix()
     if len(s) > 1 and s[1] == ":":
         s = "/" + s[0].lower() + s[2:]
@@ -260,12 +264,13 @@ def status(state=None):
 
 def remove_root_permission(state, root):
     """A global root removal revokes only our own grants for that root, across profiles."""
-    rule = _path_rule(root)
+    # Older versions could store a home-relative folder using its absolute spelling.
+    rules = {_path_rule(root), _absolute_path_rule(root)}
     records = profiles(state)
     for key, owned in records.items():
-        if rule not in owned:
+        if rules.isdisjoint(owned):
             continue
         f = Path(key)
         allow = _load_settings(f).get("permissions", {}).get("allow", [])
-        apply_rules(state, records, f, [r for r in owned if r != rule and r in allow])
+        apply_rules(state, records, f, [r for r in owned if r not in rules and r in allow])
         save_profiles(state, records)
