@@ -27,6 +27,7 @@ REQUIRED = (
     "plugins/skill-omakase/.claude-plugin/plugin.json",
     "plugins/skill-omakase/.codex-plugin/plugin.json",
     "plugins/skill-omakase/hooks/hooks.json",
+    "plugins/skill-omakase/skills/skill-omakase-settings/environment.py",
     "plugins/skill-omakase/vendor/pyyaml/__init__.py",
     "plugins/skill-omakase/vendor/pyyaml/loader.py",
     "plugins/skill-omakase/vendor/pyyaml/LICENSE",
@@ -103,6 +104,14 @@ def problems(zip_path):
                     pass
         if len(set(versions.values())) > 1:
             out.append(f"plugin versions differ: {versions}")
+        if hooks in files and versions and all(versions.values()):
+            try:
+                events = json.loads(z.read(hooks))["hooks"]["UserPromptSubmit"]
+                labels = [hook.get("statusMessage") for group in events for hook in group["hooks"]]
+                if "Skill Omakase " + next(iter(versions.values())) not in labels:
+                    out.append("prompt hook version differs from plugin version")
+            except (KeyError, TypeError, ValueError):
+                out.append("cannot read the prompt hook version")
     return out
 
 

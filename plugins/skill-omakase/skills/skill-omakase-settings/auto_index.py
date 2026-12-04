@@ -34,12 +34,12 @@ MAX_ENTRIES = 20_000
 
 
 def _paths(L):
-    state = L["STATE"]
+    state = L["CACHE_DIR"]
     return state / f"skill-auto-v{L['FORMAT']}.json", state / f"skill-auto-keywords-v{L['FORMAT']}.json"
 
 
 def _progress_path(L):
-    return L["STATE"] / f"skill-auto-keywords-progress-v{L['FORMAT']}.json"
+    return L["CACHE_DIR"] / f"skill-auto-keywords-progress-v{L['FORMAT']}.json"
 
 
 def keywords_allowed(L):
@@ -197,7 +197,7 @@ def _stale_folders(paths, rts):
     return out
 
 
-def check(L, stale=(), now=None):
+def check(L, stale=(), now=None, *, prepare_only=False):
     """Bring the index up to date for this prompt. Returns what was done (for tests/status)."""
     now = time.time() if now is None else now
     auto_path, kw_path = _paths(L)
@@ -248,6 +248,10 @@ def check(L, stale=(), now=None):
     code = _keyword_code()
     dirty = stats is not None or st.get("fp") != fp or st.get("kw_code") != code
     st.update(fp=fp, kw_code=code, version=1)
+    if prepare_only:
+        if dirty:
+            L["write_json"](auto_path, st)
+        return done
     # Keywords: written in the background for new or changed skills, from the first prompt on.
     if keywords_allowed(L):
         if st.pop("kw_off", None):

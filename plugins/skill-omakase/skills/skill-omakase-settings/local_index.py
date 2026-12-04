@@ -19,15 +19,18 @@ HOME=Path.home()
 _paths=runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))
 STATE=_paths["STATE_DIR"]
 FORMAT=_paths["INDEX_FORMAT"]
-INDEX=STATE/_paths["INDEX_NAME"]
+CACHE_DIR=_paths["CACHE_DIR"]
+INDEX=CACHE_DIR/_paths["INDEX_NAME"]
 ROOTS=STATE/"skill-roots.json"
-KEYWORDS=STATE/"skill-keywords.json"
-FEATURES=STATE/f"skill-features-v{FORMAT}.json"
+KEYWORDS=CACHE_DIR/"skill-keywords.json"
+FEATURES=CACHE_DIR/f"skill-features-v{FORMAT}.json"
 MAX_BYTES=12_000_000
 MAX_SKILLS=12_000
 MAX_DIRS=20_000
 NAME=re.compile(r"[a-z0-9][a-z0-9-]{0,79}\Z")
-DEFAULT=(HOME/".agents/skills", HOME/".codex/skills", HOME/".claude/skills")
+CLAUDE_SKILLS=_paths["CLAUDE_HOME"]/"skills"
+CODEX_SKILLS=_paths["CODEX_HOME"]/"skills"
+DEFAULT=(HOME/".agents/skills", CODEX_SKILLS, CLAUDE_SKILLS)
 # Re-read metadata, including old entries skipped by the frontmatter reader.
 READABLE_FORMATS=(1,2,3,4,FORMAT)
 DESCRIPTION_LIMIT=640
@@ -204,7 +207,7 @@ def scan(roots_to_scan,idx,changed=None):
     stats={"reused":0,"read":0,"skipped":0,"removed":0,"truncated":False}
     scanned=[]
     dirs=0
-    codex_root=safe_root(HOME/".codex/skills")
+    codex_root=safe_root(CODEX_SKILLS)
     for root in dict.fromkeys(p for p in map(safe_root,roots_to_scan) if p is not None):
         scanned.append(str(root))
         only=None if changed is None else changed.get(str(root))
@@ -302,14 +305,21 @@ def one_per_name(records):
             continue
         # Only a name collision needs a native-path check. Keep the first native copy.
         if native is None:
-            native=(HOME/".claude"/"skills").resolve()
+            native=CLAUDE_SKILLS.resolve()
         if claude_location(row["path"],native)>claude_location(previous["path"],native):
             best[key]=row
     return [r for r in records if best[r["name"]] is r]
 
+def keyword_data(path=None):
+    file = path or KEYWORDS
+    if path is None and CACHE_DIR != STATE and not file.exists():
+        file = STATE / "skill-keywords.json"
+    return read_json(file, {})
+
+
 def with_keywords(records,path=None):
     """Attach index-time keywords to rows whose SKILL.md has not changed since."""
-    obj=read_json(path or KEYWORDS,{})
+    obj=keyword_data(path)
     saved=obj.get("records",{}) if isinstance(obj,dict) and obj.get("version")==1 else {}
     out=[]
     for row in records:
@@ -529,7 +539,7 @@ def write_keywords(records,limit=None,runner=None,progress=None,stop=None,save_e
     A long run saves what it has at most every `save_every` seconds, so the router uses the
     keywords already made and an interrupted run keeps them; progress(done,total) follows it."""
     K=runpy.run_path(str(Path(__file__).with_name("keywords.py")))
-    old=read_json(KEYWORDS,{})
+    old=keyword_data()
     saved=old.get("records",{}) if isinstance(old,dict) and old.get("version")==1 else {}
     last=[time.monotonic()]
     def step(keep,done,total):
@@ -557,9 +567,19 @@ def upgrade_index():
         scan((*DEFAULT, *roots()), INDEX)
 
 
+def prepare():
+    started = time.monotonic()
+    auto = runpy.run_path(str(Path(__file__).with_name("auto_index.py")))
+    checked = auto["check"](globals(), prepare_only=True)
+    records = read_json(INDEX, {}).get("records", [])
+    prepared_features(with_keywords(one_per_name(records)))
+    return {"indexed": len(records), "walked": checked["walked"], "seconds": round(time.monotonic() - started, 3)}
+
+
 def command(argv):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="sub",required=True)
+    sub.add_parser("prepare", help="prepare the index and search features locally")
     r=sub.add_parser("refresh")
     r.add_argument("--keywords",action="store_true",help="also have the host model write Japanese keywords for new or changed skills")
     k=sub.add_parser("keywords",help="write Japanese keywords for new or changed skills")
@@ -572,7 +592,9 @@ def command(argv):
     a=p.parse_args(argv)
     if a.sub in ("find", "keywords", "status"):
         upgrade_index()
-    if a.sub in ("refresh","keywords"):
+    if a.sub == "prepare":
+        result = prepare()
+    elif a.sub in ("refresh","keywords"):
         result=scan((*DEFAULT,*roots()),INDEX) if a.sub=="refresh" else {}
         records=read_json(INDEX,{}).get("records",[])
         if a.sub=="keywords" or a.keywords:

@@ -29,7 +29,6 @@ HOME = Path.home()
 CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,79}\Z")
-SKILL_PATH = re.compile(r"[/\\]([a-z0-9][a-z0-9-]{0,79})[/\\]+SKILL\.md\b", re.I)
 INVOKED = re.compile(r"(?:^|(?<=\s))[/$](?:[a-z0-9-]+:)?([a-z0-9][a-z0-9-]{0,79})(?![a-z0-9_:/\\-]|\.\S)", re.I)
 TERM = re.compile(r"[a-z][a-z0-9+#.-]{2,}|[ァ-ヿー]{3,}|[㐀-鿿]{2,6}")
 OWN = {"skill-suggest", "skill-omakase-settings", "skill-router-settings"}
@@ -103,9 +102,11 @@ def recent_files(root, pattern, since):
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def read_history(since, budget):
+def read_history(since, budget, records=()):
     """Collect requests and skill reads in one pass over each session within a shared byte limit."""
     prompts = []
+    gap = runpy.run_path(str(CORE / "gap_log.py"))
+    aliases = gap["path_aliases"](records)
     used = defaultdict(set)
     for host, directory in (("claude-code", CLAUDE_HOME), ("codex", CODEX_HOME)):
         for raw in jsonl(directory / "history.jsonl", budget):
@@ -143,7 +144,9 @@ def read_history(since, budget):
                 if not stamp or stamp < since:
                     continue
                 if possible_read:
-                    collect_skill_use(row, stamp.date(), used)
+                    for call in gap["_tool_calls"](row):
+                        for name in gap["_call_reads"](call, aliases):
+                            used[name].add(stamp.date())
                 if possible_prompt and host == "claude-code" and row.get("type") == "user" and not row.get("isMeta"):
                     message = row.get("message")
                     text = text_of(message.get("content")) if isinstance(message, dict) else ""
@@ -160,29 +163,6 @@ def read_history(since, budget):
             seen.add(key)
             unique.append((host, t, project, text[:MAX_PROMPT_CHARS]))
     return unique[:MAX_PROMPTS], used
-
-
-def tool_calls(node):
-    """Tool-call nodes in one log record, for both hosts' log formats."""
-    stack = [node]
-    while stack:
-        x = stack.pop()
-        if isinstance(x, dict):
-            if x.get("type") in ("tool_use", "function_call", "custom_tool_call", "local_shell_call"):
-                yield x
-                continue
-            stack.extend(x.values())
-        elif isinstance(x, list):
-            stack.extend(x)
-
-
-def collect_skill_use(row, day, used):
-    for call in tool_calls(row):
-        args = call.get("input") or call.get("arguments") or call.get("action") or ""
-        if call.get("name") == "Skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
-            used[args["skill"].split(":")[-1]].add(day)
-        for match in SKILL_PATH.finditer(args if isinstance(args, str) else json.dumps(args)):
-            used[match.group(1).lower()].add(day)
 
 
 def engine():
@@ -481,10 +461,10 @@ def analyse(days=60, today=None, include_public=True):
     today = today or datetime.now(timezone.utc)
     since = today - timedelta(days=days)
     budget = [MAX_LOG_BYTES]
-    prompts, used = read_history(since, budget)
-    incomplete = budget[0] < 0
     index = L["read_json"](L["INDEX"], {})
     all_records = index.get("records", []) if isinstance(index, dict) else []
+    prompts, used = read_history(since, budget, all_records)
+    incomplete = budget[0] < 0
     records = L["with_keywords"](L["one_per_name"](all_records))
     prepared = L["prepared_features"](records, save=False)
     names = {r["name"] for r in all_records}

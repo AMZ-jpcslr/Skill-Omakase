@@ -1,3 +1,9 @@
+# Skill Omakase 1.0.1-rc.2
+
+評価を付ける対象を依頼ごとに確認できるようになりました。`router.py usage history` で現在の会話の履歴を表示し、`router.py usage mark good --request <ID>` で訂正、`router.py usage mark clear --request <ID>` で取り消しができます。共有エクスポートには会話の識別子や時刻を含めません。
+
+Claude Code・Codexで異なる版やプロファイルを使っているときは、`router.py environment` で実行先とスキルの保管場所を確認できます。以前の版でClaude Codeの検索を許可済みの方は、評価専用コマンドも許可する場合に `router.py permissions on` を実行してください。
+
 # Skill Omakase 1.0.1-rc.1
 
 1.0.0以降の修正をまとめたリリース候補です。1.0.0と候補版を別のホストで併用した場合も、索引は版に対応する形式ごとに保存されます。

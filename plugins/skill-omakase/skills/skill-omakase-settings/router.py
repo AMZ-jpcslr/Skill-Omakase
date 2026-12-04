@@ -16,7 +16,7 @@ import unicodedata
 HOME = Path.home()
 _paths = runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))
 STATE = _paths["STATE_DIR"] / "settings.json"
-INDEX = STATE.parent / _paths["INDEX_NAME"]
+INDEX = _paths["CACHE_DIR"] / _paths["INDEX_NAME"]
 EVENT = "UserPromptSubmit"
 # A to-do list the agent writes for its own work (Claude Code's task tools) is routed item by item,
 # so a step of a longer job ("…して、テストを書いて、pushして") gets its own candidates.
@@ -171,6 +171,12 @@ def response(raw, c, scratch_root=HOME/"Documents"/"Codex"):
 
 _NOTICE=[]
 
+FEEDBACK = re.compile(
+    r"スキル(?:選び|選択)?.{0,28}(?:外れ|合って|合わな|間違|よかった|良かった|正解|不適切)"
+    r"|\b(?:last|previous|that|this)\s+skill(?:\s+(?:pick|choice|selection))?\b.{0,24}"
+    r"\b(?:wrong|right|correct|incorrect|good|bad|fit|matched)\b|\busage\s+mark\b", re.I)
+HISTORY_REQUEST = re.compile(r"^(?:usage\s+history\b|(?:直近の|最近の|この会話の)?(?:スキル選択|スキル選び|評価)の?履歴(?:を(?:見せて|確認|表示))?[。？！!?]?$)", re.I)
+
 def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     if not (c["projects"] or c["all_projects"] or c["folderless"]) or len(raw)>LIMIT:
         return {}
@@ -197,20 +203,31 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     # "今回はスキルを使わないで" holds for the whole turn, the agent's own to-do list included;
     # the next request sets it again (on or off).
     note_opt_out(e.get("session_id"),bool(OPT_OUT.search(clean)))
-    out = route_prompt(e, c, idx, prompt, clean, show_summary)
-    # Hosts without a session id in the shell can pass this turn's opaque tag explicitly.
-    if (c.get("record_gaps", True) and e.get("session_id") and not OPT_OUT.search(clean)
-            and re.search(r"スキル選び|スキル選択.{0,20}(?:外れ|合って|評価)|usage\s+mark|last skill pick", clean, re.I)):
+    observe_host(idx)
+    if c.get("record_gaps", True) and e.get("session_id") and HISTORY_REQUEST.match(clean):
         tag = read_usage_module()["chat_tag"](e["session_id"])
-        # The whole command, not only its argument: the settings skill that knows router.py is
-        # manual-only, so without it the agent has nothing to run.
-        try:
-            cmd = read_find_module()["mark_command"](tag, STATE.parent)
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            cmd = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" usage mark <good|bad> --chat {tag}'
-        hint = ("【Skill Omakaseの評価】利用者がこの会話の直前のスキル選びを「外れ」「合っていた」と評価したときだけ、"
-                "外れなら bad、合っていたなら good にして次を1回実行し、記録したことを短く伝える"
-                "（特定のスキルのことなら --skill <名前> を足す）: " + cmd)
+        find = read_find_module()
+        prefix = "& " if find["powershell"]() else ""
+        cmd = f'{prefix}"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" usage history --chat {tag}'
+        return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext":
+                "この会話の選択履歴を確認するコマンド: " + cmd}}
+    feedback = bool(c.get("record_gaps", True) and e.get("session_id")
+                    and not OPT_OUT.search(clean) and FEEDBACK.search(clean))
+    # Capture the target before routing any new work in a mixed prompt.
+    if feedback:
+        target = session_state(e["session_id"])[1].get("last_turn")
+    clauses = re.split(r"[。！？!?\n]+|\.\s+|[,、;]\s*|\s+and\s+", clean, flags=re.I) if feedback else []
+    only_rating = feedback and all(FEEDBACK.search(part) or not idx["OPEN"]["work_clauses"](part)
+                                   for part in clauses if part.strip())
+    out = {} if only_rating else route_prompt(e, c, idx, prompt, clean, show_summary)
+    if feedback:
+        tag = read_usage_module()["chat_tag"](e["session_id"])
+        if isinstance(target, str) and re.fullmatch(r"[a-f0-9]{12}", target):
+            cmd = read_find_module()["mark_command"](tag, target, STATE.parent)
+            hint = ("【Skill Omakaseの評価】直前の選択への評価なら、外れは bad、合っていたら good に置き換えて実行する。"
+                    "特定スキルの評価には --skill <名前> を付ける。結果に marked があれば保存済み、error は未保存と伝える: " + cmd)
+        else:
+            hint = "【Skill Omakaseの評価】この会話の直前の評価対象を特定できないため、評価は未保存。"
         block = out.setdefault("hookSpecificOutput", {"hookEventName": EVENT})
         block["additionalContext"] = (block.get("additionalContext", "") + "\n" + hint).strip()
     return out
@@ -232,7 +249,7 @@ def route_prompt(e, c, idx, prompt, clean, show_summary):
     claude=os.environ.get("SKILL_OMAKASE_HOST") == "claude-code"
     groups,unsure,natives,kinds=related_skills(idx,prompt,set(),claude) if has_index() else ([],False,[],[])
     remember(e.get("session_id"),[g["dir"]+"/"+r["name"]+"/SKILL.md" for g in groups for r in g["skills"]],new_turn=True,
-             names=[r["name"] for g in groups for r in g["skills"]]+[r["name"] for r in natives],key=turn_key(e.get("prompt")))
+             names=[r.get("skill", r["name"]) for g in groups for r in g["skills"]]+[r["name"] for r in natives],key=turn_key(e.get("prompt")))
     # When it applies, the search in the agent's own words is asked for first; the near-tie hint
     # asks for the same search, so only one of them is given.
     missing=idx["untranslated"]() if has_index() and any(idx["JAPANESE"].search(p) for p in work) else 0
@@ -342,9 +359,15 @@ def settings(path, cmd, flag, cwd):
             forget_picks()
     if cmd!="status":
         save_config(path,c)
-    return dict(c,current_scope=kind,current_active=active(kind,root,c),
+    result = dict(c,current_scope=kind,current_active=active(kind,root,c),
                 current_project=str(root) if root is not None else None,
                 current_project_enabled=kind=="project" and root in map(Path,c["projects"]))
+    if cmd in ("project", "all-projects", "folderless") and flag == "on" and not os.environ.get("SKILL_OMAKASE_NO_AUTO_INDEX"):
+        try:
+            result["preparation"] = read_index_module()["prepare"]()
+        except (OSError, ValueError, RuntimeError) as err:
+            result["preparation"] = {"error": str(err)}
+    return result
 
 # One line at the end of the chat reply, so the user can see that the router ran, what it led to
 # and, in brackets after each name, which part of the request that skill was used for: a skill
@@ -486,7 +509,7 @@ def related_skills(idx,prompt,exclude,claude,native_exclude=()):
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         return [],unsure,[],kinds
     found=[dict(r,summary=lead.get(r["path"],r["summary"])) for r in found]
-    native=(Path.home()/".claude"/"skills").resolve()
+    native=idx["CLAUDE_SKILLS"].resolve()
     groups={}
     natives=[]
     n=0
@@ -651,7 +674,7 @@ def todo_response(e):
         return {}
     idx=read_index_module()
     offered=set(d.get("offered",[]))
-    native=(Path.home()/".claude"/"skills").resolve()
+    native=idx["CLAUDE_SKILLS"].resolve()
     claude=os.environ.get("SKILL_OMAKASE_HOST")=="claude-code"
     rows=[]
     for t in items:
@@ -682,6 +705,14 @@ def todo_response(e):
 
 def read_auto_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("auto_index.py")))
+
+
+def observe_host(idx):
+    try:
+        environment = runpy.run_path(str(Path(__file__).with_name("environment.py")))
+        environment["observe"](idx)
+    except (OSError, ValueError):
+        pass
 
 def refresh_index(auto,idx,stale=()):
     if os.environ.get("SKILL_OMAKASE_NO_AUTO_INDEX"):
@@ -718,7 +749,8 @@ def stop_response(raw,c):
     usage["prune"]()
     note_picks(e,gap)
     path=e.get("transcript_path")
-    turn=gap["last_turn"](path,keep_own=True,detail=True) if isinstance(path,str) and path else (None,set(),False)
+    aliases = gap["path_aliases"](idx["read_json"](idx["INDEX"], {}).get("records", []))
+    turn=gap["last_turn"](path,keep_own=True,detail=True,aliases=aliases) if isinstance(path,str) and path else (None,set(),False)
     d={}
     try:
         _,d=session_state(e.get("session_id"))
@@ -745,6 +777,10 @@ def read_index_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("local_index.py")))
 
 def main():
+    if sys.argv[1:] == ["environment"]:
+        environment = runpy.run_path(str(Path(__file__).with_name("environment.py")))
+        print(json.dumps(environment["report"](read_index_module()), ensure_ascii=True))
+        return 0
     if len(sys.argv)>1 and sys.argv[1]=="index":
         try:
             return read_index_module()["command"](sys.argv[2:])
@@ -782,6 +818,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="other commands:\n  index ...                 the local skill index (refresh, find, ...)\n"
                "  doctor                    check the installed skills' descriptions\n"
+               "  environment               show the active profile and last observed plugin per host\n"
                "  usage ...                 the local record of offered and used skills\n"
                "  permissions on|off|status Claude Code allow rules for the skill folders and the search command")
     cmd=p.add_subparsers(dest="cmd",required=True)

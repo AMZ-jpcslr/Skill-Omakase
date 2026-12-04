@@ -172,7 +172,8 @@ class SearchCommand(Base):
         self.assertEqual(allow[0], "Bash(ls *)")
         self.assertIn("Read(~/.agents/skills/**)", allow)
         bash = [r for r in allow if r.startswith('Bash("')]
-        self.assertEqual(len(bash), 1)
+        self.assertEqual(len(bash), 2)
+        self.assertIn('mark.py" --mark *)', bash[1])
         self.assertIn('find.py" *)', bash[0])
         self.assertEqual(self.router("permissions", "status")["permissions"], "on")
         # The hook's command is the one the rule allows.

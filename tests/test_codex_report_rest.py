@@ -96,9 +96,9 @@ class UsageRecord(trf.Base):
         r = subprocess.run(cmd, shell=True, env=self.env, cwd=self.project, capture_output=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
         self.assertEqual([m["ref"] for m in self.log() if "fb" in m], [a])
-        # The allow rule that `permissions on` adds covers this command too.
+        # The dedicated allow rule covers the mark command on this version.
         rules = self.router("permissions", "status")["rules"]
-        bash = next(x for x in rules if x.startswith("Bash("))
+        bash = next(x for x in rules if x.startswith("Bash(") and "mark.py" in x)
         self.assertTrue(cmd.startswith(bash[len("Bash("):-len("*)")]), (bash, cmd))
         # Saving a verdict is not a search of the skills.
         G = runpy.run_path(str(CORE / "gap_log.py"))

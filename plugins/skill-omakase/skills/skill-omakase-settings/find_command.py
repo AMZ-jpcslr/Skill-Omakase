@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 LAUNCHER_NAME = "find.py"
+FEEDBACK_DIR = "feedback-v2"
 RECORD_NAME = "permissions.json"
 HERE = Path(__file__).resolve().parent
 STORE = runpy.run_path(str(HERE / "store.py"))
@@ -56,22 +57,30 @@ def _write(path, text):
         Path(tmp).unlink(missing_ok=True)
 
 
-def launcher(state=None, python=None, router=None, *, sync=True):
+def launcher(state=None, python=None, router=None, *, sync=True, feedback=False):
     """The launcher's path, written or rewritten when needed; None when it cannot be written."""
     state = Path(state) if state else state_folder()
     python = Path(python or sys.executable).as_posix()
     router = Path(router or HERE / "router.py").resolve().as_posix()
-    path = state / LAUNCHER_NAME
-    text = _launcher_text(router, python)
+    if feedback:
+        state = state / FEEDBACK_DIR
+        path = state / "mark.py"
+        text = (f"# Skill Omakase feedback v2\nimport runpy, sys\nROUTER = {json.dumps(router)}\n"
+                "if sys.argv[1:2] != ['--mark']: raise SystemExit(2)\n"
+                "sys.argv = [ROUTER, 'usage', 'mark', *sys.argv[2:]]\n"
+                "runpy.run_path(ROUTER, run_name='__main__')\n")
+    else:
+        path = state / LAUNCHER_NAME
+        text = _launcher_text(router, python)
     try:
-        if path.is_symlink():
+        if path.is_symlink() or state.is_symlink():
             return None
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
             _write(path, text)
         if sync:
             # A different host may already have rewritten the shared launcher.
             try:
-                synchronize_search(state, python, path)
+                synchronize_search(state, python, path, feedback=feedback)
             except (OSError, ValueError):
                 pass
     except OSError:
@@ -96,15 +105,14 @@ def command(arg="<task>", state=None, host=None):
     return ("& " + line) if powershell(host) else line
 
 
-def mark_command(chat, state=None, host=None):
-    """The command that saves the user's verdict ("the last pick was wrong") for one conversation,
-    through the same launcher as the search, so the one allow rule covers both."""
+def mark_command(chat, request, state=None, host=None):
+    """Pin a verdict to the turn seen by this hook, even if another host rewrites find.py."""
     python = Path(sys.executable).as_posix()
-    path = launcher(state)
+    path = launcher(state, feedback=True)
     if path is not None:
-        line = f'"{python}" "{path.as_posix()}" --mark <good|bad> --chat {chat}'
+        line = f'"{python}" "{path.as_posix()}" --mark <good|bad> --chat {chat} --request {request}'
     else:
-        line = f'"{python}" "{(HERE / "router.py").as_posix()}" usage mark <good|bad> --chat {chat}'
+        line = f'"{python}" "{(HERE / "router.py").as_posix()}" usage mark <good|bad> --chat {chat} --request {request}'
     return ("& " + line) if powershell(host) else line
 
 
@@ -216,15 +224,17 @@ def apply_rules(state, records, f, wanted):
     return added, removed
 
 
-def synchronize_search(state, python, path):
+def synchronize_search(state, python, path, *, feedback=False):
     f = claude_settings_file()
     key = os.path.normcase(str(f))
-    rule = f'Bash("{python}" "{path.as_posix()}" *)'
+    suffix = "--mark *" if feedback else "*"
+    rule = f'Bash("{python}" "{path.as_posix()}" {suffix})'
     def needs_update(owned):
         return any(r.startswith("Bash(") and r != rule for r in owned)
     if not needs_update(profiles(state).get(key, [])):
         return
-    with STORE["locked"](state / "permissions.lock"):
+    lock_dir = state.parent if feedback else state
+    with STORE["locked"](lock_dir / "permissions.lock"):
         records = profiles(state)
         owned = records.get(key, [])
         if needs_update(owned):
@@ -235,14 +245,23 @@ def synchronize_search(state, python, path):
             save_profiles(state, records)
 
 
+def feedback_rules(state, python=None):
+    python = Path(python or sys.executable).as_posix()
+    path = launcher(state, python=python, sync=False, feedback=True)
+    return [f'Bash("{python}" "{path.as_posix()}" --mark *)'] if path else []
+
+
 def enable(state=None, python=None):
     state = Path(state) if state else state_folder()
     f = claude_settings_file()
     with STORE["locked"](state / "permissions.lock"):
-        rules = wanted_rules(state, python)
-        records = profiles(state)
-        added, _ = apply_rules(state, records, f, rules)
-        save_profiles(state, records)
+        rules, added = [], []
+        for folder, wanted in ((state, wanted_rules(state, python)), (state / FEEDBACK_DIR, feedback_rules(state, python))):
+            records = profiles(folder)
+            new, _ = apply_rules(folder, records, f, wanted)
+            save_profiles(folder, records)
+            rules.extend(wanted)
+            added.extend(new)
     return {"permissions": "on", "settings": str(f), "rules": rules, "added": added}
 
 
@@ -252,11 +271,13 @@ def disable(state=None):
     removed = []
     key = os.path.normcase(str(f))
     with STORE["locked"](state / "permissions.lock"):
-        records = profiles(state)
-        if key in records:
-            _, removed = apply_rules(state, records, f, [])
-            del records[key]
-            save_profiles(state, records)
+        for folder in (state, state / FEEDBACK_DIR):
+            records = profiles(folder)
+            if key in records:
+                _, cleared = apply_rules(folder, records, f, [])
+                removed.extend(cleared)
+                del records[key]
+                save_profiles(folder, records)
     return {"permissions": "off", "settings": str(f), "removed": removed}
 
 
@@ -267,9 +288,10 @@ def status(state=None):
         allow = set((_load_settings(f).get("permissions") or {}).get("allow") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         allow = set()
-    rules = wanted_rules(state)
+    rules = wanted_rules(state) + feedback_rules(state)
     missing = [r for r in rules if r not in allow]
-    owned = profiles(state).get(os.path.normcase(str(f)), [])
+    owned = [r for folder in (state, state / FEEDBACK_DIR)
+             for r in profiles(folder).get(os.path.normcase(str(f)), [])]
     extra = [r for r in owned if r in allow and r not in rules]
     status_name = "on" if not missing else "off" if len(missing) == len(rules) else "partial"
     return {"permissions": "partial" if extra else status_name,
@@ -285,6 +307,8 @@ def remove_root_permission(state, root):
         if rules.isdisjoint(owned):
             continue
         f = Path(key)
+        if root == (f.parent / "skills").resolve():
+            continue
         allow = _load_settings(f).get("permissions", {}).get("allow", [])
         apply_rules(state, records, f, [r for r in owned if r not in rules and r in allow])
         save_profiles(state, records)

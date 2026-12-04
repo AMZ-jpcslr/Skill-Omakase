@@ -4,7 +4,7 @@ Run by the Stop hook at the end of a turn, for requests the routing hook handled
 same turn (it notes the offered names and which request they were for). One line per
 request goes to usage.jsonl beside the settings:
 
-  d   the date (no time of day)
+  d   the date; t is the local record's Unix timestamp for history (not exported)
   h   the host (claude-code or codex)
   id  a random id, so a later "that pick was wrong" can point at it
   o   the skill names offered to the agent (shortlist, Claude Code's own closest skills,
@@ -88,9 +88,9 @@ def _write_json(path, data):
 def read_all(today=None):
     """(entries, marks) of the last KEEP_DAYS days; malformed lines are skipped."""
     since = ((today or _today()) - timedelta(days=KEEP_DAYS)).isoformat()
-    entries, marks = [], []
+    entries, marks = [], {}
     if not plain_file(LOG):
-        return entries, marks
+        return [], []
     try:
         with LOG.open("r", encoding="utf-8") as f:
             for line in f:
@@ -100,15 +100,21 @@ def read_all(today=None):
                     continue
                 if not isinstance(e, dict) or not isinstance(e.get("d"), str) or e["d"] < since:
                     continue
-                if e.get("fb") in ("good", "bad") and isinstance(e.get("ref"), str):
-                    marks.append(e)
+                if e.get("fb") in ("good", "bad", "clear") and isinstance(e.get("ref"), str):
+                    key = (e["ref"], e.get("s") if isinstance(e.get("s"), str) else None)
+                    if e["fb"] == "clear":
+                        marks.pop(key, None)
+                    else:
+                        marks[key] = e
                 elif e.get("r") in OUTCOMES and isinstance(e.get("id"), str):
                     e["o"], e["u"], e["n"] = _names(e.get("o")), _names(e.get("u")), _names(e.get("n"))
                     e["w"] = [w for w in e.get("w", []) if isinstance(w, str)][:12] if isinstance(e.get("w"), list) else []
                     entries.append(e)
     except OSError:
         return [], []
-    return entries[-MAX_ENTRIES:], marks[-MAX_ENTRIES:]
+    entries = entries[-MAX_ENTRIES:]
+    ids = {e["id"] for e in entries}
+    return entries, [m for m in marks.values() if m["ref"] in ids]
 
 
 def _since(today=None):
@@ -173,16 +179,17 @@ def _record_once(rid, session, opened, searched, clean, clauses, idx, host, gap,
     if rid in seen:                       # a turn can end more than once
         return None
     mark["recent"] = (seen + [rid])[-50:]
-    _write_json(MARK, mark)
     offered = _names(session.get("last_names"))
     used = _names(sorted(opened))
     typed = {m.group(1).lower() for m in gap["INVOKED"].finditer(clean)}
     named = [x for x in _names(sorted(typed)) if x in used or x in offered]
-    entry = {"d": (today or _today()).isoformat(), "h": host, "id": secrets.token_hex(4),
+    entry = {"d": (today or _today()).isoformat(), "h": host,
+             "t": session.get("last_at"), "id": session.get("last_turn") or secrets.token_hex(8),
              **({"c": chat} if chat else {}),
              "o": offered, "u": used, "n": named, "r": outcome(offered, used, searched),
              "w": gap["content_terms"](" ".join(clauses), idx)}
     _append(entry)
+    _write_json(MARK, mark)
     return entry
 
 
@@ -203,29 +210,59 @@ def forget():
             pass
 
 
-def mark(verdict, skill=None, today=None, chat=None):
-    """Apply feedback to the requesting conversation, including when two hosts run at once."""
-    entries, _ = read_all(today)
-    if chat is None:
-        session = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
-        chat = chat_tag(session)
-    if chat:
-        entries = [e for e in entries if e.get("c") == chat]
-    elif entries:
-        return {"error": "conversation_required"}
-    if not entries:
-        return {"error": "nothing_recorded"}
-    last = entries[-1]
-    row = {"d": (today or _today()).isoformat(), "fb": verdict, "ref": last["id"]}
-    if skill:
-        s = _names([skill])
-        if not s:
-            raise ValueError("not a skill name")
-        row["s"] = s[0]
+def current_chat(chat):
+    return chat or chat_tag(os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID"))
+
+
+def latest_turn(chat):
+    if not chat or not re.fullmatch(r"[a-f0-9]{10}", chat):
+        return None
+    notes = list((STATE_DIR / "sessions").glob(chat + "*.json"))
+    if len(notes) == 1 and plain_file(notes[0]):
+        try:
+            return json.loads(notes[0].read_text(encoding="utf-8")).get("last_turn")
+        except (OSError, ValueError, AttributeError):
+            pass
+    return None
+
+
+def mark(verdict, skill=None, today=None, chat=None, request=None):
+    """Only mark the selected turn in this conversation. A missing Stop record stays unmarked."""
+    chat = current_chat(chat)
     with STORE["locked"](LOCK):
-        _append(row)
-    return {"marked": verdict, "request_date": last["d"], "offered": last["o"], "used": last["u"],
-            **({"skill": row["s"]} if "s" in row else {})}
+        entries, marks = read_all(today)
+        if not entries:
+            return {"error": "nothing_recorded"}
+        if not chat:
+            return {"error": "conversation_required"}
+        target = request or latest_turn(chat)
+        entry = next((e for e in entries if e.get("c") == chat and e["id"] == target), None)
+        if not entry:
+            return {"error": "request_not_recorded"}
+        row = {"d": (today or _today()).isoformat(), "fb": verdict, "ref": target}
+        if skill:
+            names = _names([skill])
+            if not names or names[0] not in entry["o"] + entry["u"]:
+                return {"error": "skill_not_in_request"}
+            row["s"] = names[0]
+        previous = next((m["fb"] for m in marks if m["ref"] == target and m.get("s") == row.get("s")), "clear")
+        if previous != verdict:
+            _append(row)
+    return {"marked": verdict, "request": target, "request_date": entry["d"],
+            "offered": entry["o"], "used": entry["u"], **({"skill": row["s"]} if skill else {})}
+
+
+def history(chat, limit):
+    chat = current_chat(chat)
+    if not chat:
+        return {"error": "conversation_required"}
+    entries, marks = read_all()
+    verdicts = defaultdict(list)
+    for m in marks:
+        verdicts[m["ref"]].append({k: m[k] for k in ("fb", "s") if k in m})
+    return {"requests": [{"id": e["id"], "date": e["d"], "time": e.get("t"), "host": e["h"],
+                          "offered": e["o"], "used": e["u"], "verdicts": verdicts[e["id"]]}
+                         for e in reversed([e for e in entries if e.get("c") == chat][-limit:])]}
 
 
 def summarize(entries, marks):
@@ -345,9 +382,13 @@ def command(argv):
     x.add_argument("--words", action="store_true", help="include the content words of requests")
     x.add_argument("--out", help="file to write (default: exports/ beside the settings)")
     m = sub.add_parser("mark", help="your verdict on the latest pick")
-    m.add_argument("verdict", choices=("good", "bad"))
+    m.add_argument("verdict", choices=("good", "bad", "clear"))
     m.add_argument("--skill")
     m.add_argument("--chat", help="conversation tag supplied by the prompt hook")
+    m.add_argument("--request", help="request id from the hook or usage history")
+    h = sub.add_parser("history", help="recent picks and their current verdicts in this conversation")
+    h.add_argument("--chat")
+    h.add_argument("--limit", type=int, choices=range(1, 51), default=10, metavar="1-50")
     sub.add_parser("forget", help="remove the record")
     a = p.parse_args(argv)
     if a.cmd in (None, "summary"):
@@ -355,9 +396,11 @@ def command(argv):
     elif a.cmd == "export":
         out = export(a.days, a.words, a.out)
     elif a.cmd == "mark":
-        out = mark(a.verdict, a.skill, chat=a.chat)
+        out = mark(a.verdict, a.skill, chat=a.chat, request=a.request)
+    elif a.cmd == "history":
+        out = history(a.chat, a.limit)
     else:
         forget()
         out = {"forgotten": True}
     sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
-    return 0
+    return 1 if "error" in out else 0
