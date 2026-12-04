@@ -9,6 +9,7 @@ environment variables started with SKILL_ROUTER_. Both still work:
   the skill index and records stay as they were. If the move fails (a file is open on Windows,
   say), the old folder is used in place until it can be moved.
 """
+import hashlib
 import os
 from pathlib import Path
 
@@ -43,3 +44,12 @@ def state_dir(home=None):
 
 adopt_legacy_env()
 STATE_DIR = state_dir()
+
+CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+PROFILE_ROOTS = (CLAUDE_HOME.resolve(), CODEX_HOME.resolve())
+defaults = tuple((Path.home() / name).resolve() for name in (".claude", ".codex"))
+CACHE_DIR = STATE_DIR
+if PROFILE_ROOTS != defaults:
+    identity = "\0".join(os.path.normcase(str(p)) for p in PROFILE_ROOTS)
+    CACHE_DIR = STATE_DIR / "profiles" / hashlib.sha256(identity.encode()).hexdigest()[:24]

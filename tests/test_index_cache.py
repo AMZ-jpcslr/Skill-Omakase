@@ -139,7 +139,7 @@ class IndexCache(unittest.TestCase):
         native = dict(first, path=str(home / ".claude/skills/docker-copy/SKILL.md"))
         later = dict(first, path=str(home / ".claude/skills/docker/SKILL.md"))
         select = self.L["one_per_name"]
-        with patch.dict(select.__globals__, HOME=home):
+        with patch.dict(select.__globals__, CLAUDE_SKILLS=home / ".claude/skills"):
             self.assertEqual(select([first, ROWS[1], native, later]), [ROWS[1], native])
             self.assertEqual(select([native, ROWS[1], later, first]), [native, ROWS[1]])
 

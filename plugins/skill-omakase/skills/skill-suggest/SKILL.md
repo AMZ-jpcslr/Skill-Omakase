@@ -30,7 +30,8 @@ description: Use only when the user asks which skills to add (おすすめのス
 ## 使われ方の記録を見る・送る・「外れ」を伝える
 - 「使われ方の記録を見せて」: `skill-omakase-settings/router.py usage` を実行し、結果別の件数とよく使われたスキルを短く伝える。
 - 「記録を書き出して」「開発者に送りたい」: `router.py usage export` を実行し、書き出したファイルの場所と含まれるもの（`includes`）を伝える。内容の語は既定で含めず、利用者が望んだときだけ `--words` を付ける。送るかどうかと送り先は利用者が決める。こちらからは送らない。
-- 「さっきのスキル選びは外れ（合っていた）」: `router.py usage mark bad`（`good`）。特定のスキルなら `--skill <名前>`。フックが渡した会話の符号は --chat で指定する。conversation_required は対象を特定できず未記録という意味。対象の会話の直前の依頼に付き、次の `report` の `marked_wrong` に出る。
+- 評価はフックが渡す `--chat` と `--request` に従う。返り値に `marked` があれば保存済み。`nothing_recorded`、`conversation_required`、`request_not_recorded` は未保存。
+- 現在の会話で最近の選択を確認するには `router.py usage history`。訂正は `router.py usage mark good --request <ID>` または `bad`、取り消しは `clear`。個別スキルへの評価には同じ `--skill <名前>` を指定する。シェルが会話IDを持たない場合はフックの `--chat <符号>` を付ける。
 - 記録を止める・消す: `router.py record off`（それまでの記録も消える）。消すだけなら `router.py usage forget`。
 
 ## 特定の作業に合うスキルを探す

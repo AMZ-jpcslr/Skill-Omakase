@@ -35,7 +35,7 @@ NOTICE_WINDOW = 60
 NOTICE_EVERY = 7 * 86400
 OWN = {"skill-suggest", "skill-omakase-settings", "skill-router-settings"}
 TERM = re.compile(r"[a-z][a-z0-9+#.-]{2,}|[ァ-ヿー]{3,}|[㐀-鿿]{2,6}")
-SKILL_PATH = re.compile(r"[/\\]([a-z0-9][a-z0-9-]{0,79})[/\\]+SKILL\.md\b", re.I)
+SKILL_PATH = re.compile(r"/([^/\n]+)/SKILL\.md\b", re.I)
 INVOKED = re.compile(r"(?:^|(?<=\s))[/$](?:[a-z0-9-]+:)?([a-z0-9][a-z0-9-]{0,79})(?![a-z0-9_:/\\-]|\.\S)", re.I)
 STOP_WORDS = {"the", "and", "this", "that", "with", "for", "please", "してください", "ください", "お願い"}
 
@@ -98,13 +98,34 @@ SHELL_TOOLS = {"bash", "shell", "exec_command", "local_shell", "local_shell_call
 READ_COMMAND = re.compile(r"(?:^|[\s;&|(\\/\"'])(?:cat|type|head|tail|sed|awk|less|more|bat|nl|get-content|gc)(?:\.exe)?(?=[\s\"'])", re.I)
 
 
-def _args_text(args):
-    return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+def path_aliases(records):
+    """Resolve folder aliases by their indexed path, even when two roots use the same folder name."""
+    aliases = {}
+    for row in records:
+        path = Path(row["path"])
+        folder = os.path.normcase(path.parent.name)
+        if folder != row["name"]:
+            spellings = [path.as_posix()]
+            if path.is_relative_to(Path.home()):
+                spellings.append("~/" + path.relative_to(Path.home()).as_posix())
+            for spelling in spellings:
+                aliases.setdefault(folder, []).append((os.path.normcase(spelling).replace("\\", "/"), row["name"]))
+    return aliases
 
 
-def _call_reads(call):
-    """Skill names whose instructions this tool call read."""
-    name = str(call.get("name") or call.get("type") or "").lower()
+def path_names(text, aliases):
+    text = os.path.normcase(str(text)).replace("\\", "/")
+    found = set()
+    for match in SKILL_PATH.finditer(text):
+        folder = match[1]
+        name = next((name for path, name in (aliases or {}).get(folder, ())
+                     if text.endswith(path, 0, match.end())), None)
+        if name or re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,79}", folder, re.I):
+            found.add(name or folder.lower())
+    return found
+
+
+def call_args(call):
     args = call.get("input") or call.get("arguments") or call.get("action") or ""
     if isinstance(args, str):
         try:
@@ -112,11 +133,18 @@ def _call_reads(call):
             args = parsed if isinstance(parsed, (dict, list)) else args
         except ValueError:
             pass
+    return args
+
+
+def _call_reads(call, aliases=None):
+    """Skill names whose instructions this tool call read."""
+    name = str(call.get("name") or call.get("type") or "").lower()
+    args = call_args(call)
     if name == "skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
         return {args["skill"].split(":")[-1].lower()}
     if name in READ_TOOLS and isinstance(args, dict):
         target = args.get("file_path") or args.get("path") or ""
-        return {m.group(1).lower() for m in SKILL_PATH.finditer(str(target))}
+        return path_names(target, aliases)
     cmd = None
     if isinstance(args, dict):
         cmd = args.get("command", args.get("cmd"))
@@ -129,14 +157,20 @@ def _call_reads(call):
     # Each part of a compound command is judged on its own: `test -f x && cat y` reads y only.
     for part in re.split(r"&&|\|\||[;\n|]", cmd):
         if READ_COMMAND.search(" " + part.strip()):
-            found |= {m.group(1).lower() for m in SKILL_PATH.finditer(part)}
+            found |= path_names(part, aliases)
     return found
 
 
 def _searched(o):
     for call in _tool_calls(o):
-        args = call.get("input") or call.get("arguments") or call.get("action") or ""
-        if SEARCHED.search(_args_text(args)):
+        name = str(call.get("name") or call.get("type") or "").lower().removeprefix("functions.")
+        if name not in SHELL_TOOLS:
+            continue
+        args = call_args(call)
+        cmd = args.get("cmd", args.get("command", "")) if isinstance(args, dict) else args
+        if isinstance(cmd, list):
+            cmd = " ".join(str(word) for word in cmd)
+        if isinstance(cmd, str) and SEARCHED.search(cmd):
             return True
     return False
 
@@ -149,10 +183,10 @@ def _opened(o):
     return found
 
 
-def _calls(o):
+def _calls(o, aliases=None):
     """(call id, skill names read) for each tool call in one transcript record."""
     for call in _tool_calls(o):
-        names = _call_reads(call)
+        names = _call_reads(call, aliases)
         if names:
             yield call.get("id") or call.get("call_id"), names
 
@@ -187,7 +221,7 @@ def _failed_results(o):
             stack.extend(x)
 
 
-def last_turn(path, keep_own=False, detail=False):
+def last_turn(path, keep_own=False, detail=False, aliases=None):
     """(request text or None, skills opened after it) from the end of a Claude Code or Codex
     transcript. None when the last turn did not start with the user's own words (a slash
     command, a notification) or is not in the part read."""
@@ -229,7 +263,7 @@ def last_turn(path, keep_own=False, detail=False):
         failed = set(_failed_results(o))
         if failed:
             reads = [(i, n) for i, n in reads if i is None or i not in failed]
-        reads.extend(_calls(o))
+        reads.extend(_calls(o, aliases))
         searched = searched or _searched(o)
     opened = set().union(*(n for _, n in reads)) if reads else set()
     opened = opened if keep_own else opened - OWN
