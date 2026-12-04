@@ -186,6 +186,11 @@ def disable(state=None):
         removed = [r for r in allow if r in mine]
         d["permissions"]["allow"] = [r for r in allow if r not in mine]
         if removed:
+            # Leave no empty list or object behind where only these rules were.
+            if not d["permissions"]["allow"]:
+                del d["permissions"]["allow"]
+                if not d["permissions"]:
+                    del d["permissions"]
             _save_settings(f, d)
     (state / RECORD_NAME).unlink(missing_ok=True)
     return {"permissions": "off", "settings": str(f), "removed": removed}

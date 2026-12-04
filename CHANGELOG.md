@@ -11,7 +11,9 @@
   - コマンドは `~/.skill-omakase/find.py`（プラグインの `router.py index find` を呼ぶ小さなファイル）を実行する形になり、プラグインを更新しても変わりません。許可の規則が更新のたびに外れることはありません。Pythonやプラグインの場所が変わると書き直し、許可をオンにしていれば規則も合わせます。
   - Codex（Windows）はコマンドをPowerShellで実行するため、先頭に呼び出し演算子 `&` を付けます。これまでは構文エラーで検索できませんでした。
 - 「今回はスキルを使わないで」が、同じターンでAIが作る作業計画（TaskCreate・TodoWrite）にも効くようにしました。次の依頼で元に戻ります。
-- 作者が自動では呼ばないよう設定したスキル（Claude Codeの `disable-model-invocation: true`、Codexの `agents/openai.yaml` の `allow_implicit_invocation: false`）を、候補・作業計画の候補・`index find` に出さないようにしました。`openai.yaml` の変更も次の依頼で反映します。索引の形式が変わるため、更新後の最初の依頼で索引を読み直します。
+- 作者が自動では呼ばないよう設定したスキル（Claude Codeの `disable-model-invocation: true`、Codexの `agents/openai.yaml` の `allow_implicit_invocation: false`）を、候補・作業計画の候補・`index find` に出さないようにしました。`openai.yaml` を後から変えたときは、毎日の索引の見直しか `index refresh` で反映します。索引の形式が変わるため、更新後の最初の依頼で索引を読み直します。
+- 返答の最後の「Skill Omakase:」の行を、成果物を囲んだコードブロックの内側でなく、閉じた後に書くよう指示を直しました。
+- `permissions off` の後に、空の `allow` が settings.json に残らないようにしました。`router.py --help` に index・doctor・usage・permissions を載せました。
 - 使われ方の記録で、読み取りが拒否・失敗したスキルや、存在を確かめただけ（`test -f`、`ls`、Glob）のスキルを「使った」と数えていたのを直しました。Skillツール、Read、ファイルを表示するコマンド（`cat`・`Get-Content` など）が成功したときだけ数えます。
 - 記録をオフにすると、会話ごとのメモに残る「使ったスキルとその作業」（`last_picks`）も消すようにしました。
 - 180日を過ぎた記録（`usage.jsonl`・`no-fit.jsonl`）は、ファイルが小さくても、次に作業を終えたときに消すようにしました。これまでは、ファイルが大きくなるまで消えませんでした。

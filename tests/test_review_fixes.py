@@ -105,6 +105,26 @@ class OptOutAndManualSkills(Base):
         self.assertIn("manual-invoice", self.prompt(QUERY, codex=True))
 
 
+class UpgradeKeepsKeywords(Base):
+    def test_keywords_made_before_the_index_format_change_are_kept(self):
+        self.router("index", "refresh")
+        idx = self.state / "skill-index.json"
+        rows = json.loads(idx.read_text(encoding="utf-8"))["records"]
+        recs = {r["path"]: {"stamp": r["stamp"], "keywords": ["請求書"], "requests": ["請求書を読んで"], "asked": "8+kind",
+                            "kind": "task"} for r in rows}
+        (self.state / "skill-keywords.json").write_text(json.dumps({"version": 1, "records": recs}), encoding="utf-8")
+        # An index written by 1.0.0 (format 3): the next refresh reads every row again, and the
+        # keywords stay tied to the same SKILL.md stamps, so nothing has to be made again.
+        old = json.loads(idx.read_text(encoding="utf-8"))
+        old["version"] = 3
+        for r in old["records"]:
+            r.pop("mstamp", None)
+        idx.write_text(json.dumps(old), encoding="utf-8")
+        self.router("index", "refresh")
+        L = runpy.run_path(str(CORE / "local_index.py"))
+        self.assertEqual(L["untranslated"](), 0)
+
+
 class SearchCommand(Base):
     def command(self, codex=False):
         text = self.prompt("請求書を照合してください。", codex=codex)
@@ -161,6 +181,14 @@ class SearchCommand(Base):
         d = json.loads(settings.read_text(encoding="utf-8"))
         self.assertEqual(d["permissions"]["allow"], ["Bash(ls *)"])
         self.assertEqual(sorted(on["added"]), sorted(set(allow) - {"Bash(ls *)"}))
+
+    def test_permissions_off_leaves_no_empty_list(self):
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"model": "x"}), encoding="utf-8")
+        self.router("permissions", "on")
+        self.router("permissions", "off")
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), {"model": "x"})
 
     def test_a_folder_outside_home_gets_an_absolute_rule(self):
         F = runpy.run_path(str(CORE / "find_command.py"))

@@ -188,11 +188,14 @@ def scan(roots_to_scan,idx,changed=None):
             if plain(path,stat.S_ISREG):
                 try:
                     stamp=path.stat()
-                    stamp=[stamp.st_mtime_ns,stamp.st_size,stamp.st_ino,manual_stamp(base)]
+                    stamp=[stamp.st_mtime_ns,stamp.st_size,stamp.st_ino]
+                    # agents/openai.yaml is stamped apart: the SKILL.md stamp is what the keywords
+                    # are tied to, and it must not change for them to be kept.
+                    mstamp=manual_stamp(base)
                     key=str(path)
                     if key in records: continue
                     oldrow=prev.get(key,{})
-                    if oldrow.get("stamp")==stamp:
+                    if oldrow.get("stamp")==stamp and oldrow.get("mstamp")==mstamp:
                         row=oldrow
                         stats["reused"]+=1
                     else:
@@ -200,6 +203,8 @@ def scan(roots_to_scan,idx,changed=None):
                         flags={}
                         parsed=metadata(path,flags)
                         row={"name":parsed[0],"description":parsed[1],"path":key,"stamp":stamp} if parsed else None
+                        if row and mstamp is not None:
+                            row["mstamp"]=mstamp
                         # A skill its author made manual-only (Claude Code disable-model-invocation,
                         # Codex allow_implicit_invocation: false) is never offered automatically.
                         if row and (flags.get("manual") or codex_manual(base)):

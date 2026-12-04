@@ -336,7 +336,7 @@ def PICKS_LINE(japanese=True):
             "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（括弧の中を「"+("ガイド: " if japanese else "guide: ")+"」で始める）。"
             "開いたが合わずに従わなかったもの、開いていない候補は書かない。使ったものがなければ "+none+" と書く。"
             "括弧の中のほかに理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
-            "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。"
+            "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。返答の中で成果物をコードブロック（```）や引用で囲んだときは、その閉じの後の行に書く。"
             "依頼が返答を本文だけに限ったとき（「本文だけ」「説明不要」など）や、機械で読む形式（JSONだけなど）を指定したときは書かない。")
 
 def has_index():
@@ -747,7 +747,11 @@ def main():
         except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
             print(f"Usage: {type(err).__name__}: {err}",file=sys.stderr)
             return 1
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="other commands:\n  index ...                 the local skill index (refresh, find, ...)\n"
+               "  doctor                    check the installed skills' descriptions\n"
+               "  usage ...                 the local record of offered and used skills\n"
+               "  permissions on|off|status Claude Code allow rules for the skill folders and the search command")
     cmd=p.add_subparsers(dest="cmd",required=True)
     for v in ("hook","stop","status","off"):
         cmd.add_parser(v)
