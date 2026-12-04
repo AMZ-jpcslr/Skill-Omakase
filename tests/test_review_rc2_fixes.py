@@ -32,8 +32,10 @@ class LinkedSkills(fixture.Base):
         self.link(md.parent, self.home / ".agents/skills/contract-checker")
         self.router("permissions", "on")
         allow = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["allow"]
-        rule = fixture.runpy.run_path(str(fixture.CORE / "find_command.py"))["_path_rule"](md.parent.resolve())
-        self.assertIn(rule, allow)
+        # The rule names the folder the link points at (spelled from this test's own home folder
+        # differently than from the router's, so it is found by its end).
+        rule = next((r for r in allow if r.startswith("Read(") and r.endswith("/repo/contract-checker/**)")), None)
+        self.assertIsNotNone(rule, allow)
         self.assertEqual(self.router("permissions", "status")["permissions"], "on")
         ctx = self.prompt("Review this contract for risky clauses.")
         self.assertIn('"name": "contract-checker"', ctx)

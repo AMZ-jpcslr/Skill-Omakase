@@ -177,7 +177,9 @@ class AutoIndex(unittest.TestCase):
         rows = self.L["read_json"](self.L["INDEX"], {})["records"]
         found = {r["name"]: r["path"] for r in rows}
         self.assertEqual(len(rows), 32)
-        self.assertEqual(found["linked-writer"], str(self.skills / "linked-writer" / "SKILL.md"))
+        # Offered by the path it was reached by (the root is spelled out in full, as on Windows a
+        # short 8.3 temp folder name is), not by where the link points.
+        self.assertEqual(found["linked-writer"], str(self.skills.resolve() / "linked-writer" / "SKILL.md"))
         self.assertIn("nested-helper", found)
         # An edit in the linked folder is noticed with the next prompt.
         time.sleep(0.02)
