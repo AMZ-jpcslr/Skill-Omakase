@@ -60,7 +60,7 @@ class AutoIndex(unittest.TestCase):
 
     def test_unchanged_folders_write_nothing(self):
         self.A["check"](self.L)
-        auto = self.state / "skill-auto.json"
+        auto = self.state / "skill-auto-v5.json"
         before = (auto.stat().st_mtime_ns, self.L["INDEX"].stat().st_mtime_ns)
         time.sleep(0.02)
         self.A["check"](self.L)
@@ -97,7 +97,7 @@ class AutoIndex(unittest.TestCase):
     def test_times_that_move_on_reading_do_not_cause_rewalks(self):
         self._times_move_when_walked()
         self.assertEqual(self.A["check"](self.L)["walked"], "whole")
-        auto = self.state / "skill-auto.json"
+        auto = self.state / "skill-auto-v5.json"
         before = (auto.stat().st_mtime_ns, self.L["INDEX"].stat().st_mtime_ns)
         time.sleep(0.02)
         self.assertIsNone(self.A["check"](self.L)["walked"])
@@ -160,7 +160,7 @@ class AutoIndex(unittest.TestCase):
         self.A["check"](self.L)
         self.assertEqual(self.A["check"](self.L, now=time.time() + 2 * 86400)["walked"], "whole")
         # A plugin update that changes the index format rereads every skill once.
-        auto = self.state / "skill-auto.json"
+        auto = self.state / "skill-auto-v5.json"
         self.L["write_json"](auto, dict(json.loads(auto.read_text(encoding="utf-8")), format=self.L["FORMAT"] - 1))
         self.assertEqual(self.A["check"](self.L)["walked"], "whole")
         self.assertIsNone(self.A["check"](self.L)["walked"])
@@ -252,7 +252,7 @@ class AutoIndex(unittest.TestCase):
         try:
             self.L["write_json"](self.L["KEYWORDS"], {"version": 1, "records": {}})
             self.assertEqual(self.A["check"](self.L).get("keywords"), "started")
-            kw_state = self.state / "skill-auto-keywords.json"
+            kw_state = self.state / "skill-auto-keywords-v5.json"
             for _ in range(300):
                 if kw_state.exists():
                     break
@@ -293,8 +293,8 @@ class FirstInstallKeywords(unittest.TestCase):
         self.addCleanup(restore)
 
     def wait_done(self):
-        kw_state = self.state / "skill-auto-keywords.json"
-        prog = self.state / "skill-auto-keywords-progress.json"
+        kw_state = self.state / "skill-auto-keywords-v5.json"
+        prog = self.state / "skill-auto-keywords-progress-v5.json"
         for _ in range(600):
             # The run's last step is removing its progress file; until then it may still write here.
             if kw_state.exists() and not prog.exists():
@@ -314,7 +314,7 @@ class FirstInstallKeywords(unittest.TestCase):
         done = self.wait_done()
         self.assertEqual((done["keywords_written"], done["total"]), (70, 70), done)
         self.assertEqual(len(json.loads(self.L["KEYWORDS"].read_text(encoding="utf-8"))["records"]), 70)
-        self.assertFalse((self.state / "skill-auto-keywords-progress.json").exists())
+        self.assertFalse((self.state / "skill-auto-keywords-progress-v5.json").exists())
         told = self.A["check"](self.L)
         self.assertIn("検索語ができました（70件）", told.get("notice", ""))
         self.assertNotIn("keywords", told)
@@ -330,7 +330,7 @@ class FirstInstallKeywords(unittest.TestCase):
         self.env()
         now = time.time()
         self.L["write_json"](self.L["KEYWORDS"], {"version": 1, "records": {}})
-        self.L["write_json"](self.state / "skill-auto-keywords-progress.json",
+        self.L["write_json"](self.state / "skill-auto-keywords-progress-v5.json",
                              {"pid": 1, "started": now - 60, "beat": now - 5, "done": 50, "total": 200})
         out = self.A["check"](self.L, now=now)
         self.assertEqual(out.get("keywords"), "running", "a run still reporting is not started twice")
@@ -360,7 +360,7 @@ class FirstInstallKeywords(unittest.TestCase):
             write_skill(self.skills, f"more-{i:03d}", f"Handle chore {i}.")
         self.env(delay=0.5)
         self.A["check"](self.L)
-        prog = self.state / "skill-auto-keywords-progress.json"
+        prog = self.state / "skill-auto-keywords-progress-v5.json"
         for _ in range(100):
             if prog.exists() and json.loads(prog.read_text(encoding="utf-8")).get("done"):
                 break
@@ -451,7 +451,7 @@ class HookTellsTheUser(unittest.TestCase):
             out = hook()
             self.assertIn("検索語づくりを裏で始めました", out.get("systemMessage", ""))
             self.assertNotIn("検索語づくり", json.dumps(out.get("hookSpecificOutput", {}), ensure_ascii=False))
-            state = home / ".skill-omakase/skill-auto-keywords.json"
+            state = home / ".skill-omakase/skill-auto-keywords-v5.json"
             for _ in range(300):
                 if state.exists():
                     break

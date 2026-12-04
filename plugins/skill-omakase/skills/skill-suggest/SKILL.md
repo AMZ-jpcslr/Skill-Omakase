@@ -13,6 +13,7 @@ description: Use only when the user asks which skills to add (おすすめのス
    - `installed_but_not_selected`: 依頼に合うのに自動で選ばれなかった導入済みスキル。`action` があれば索引のキーワード作成（`router.py index refresh --keywords`）を案内する。
    - `claude_list_budget`: `~/.claude/skills` の説明がClaude Codeのスキル一覧の文字数枠を圧迫している。`unused` のスキルは `move_to`（`~/.agents/skills`）へ移しても Skill Omakase が見つける。
    - `duplicates`: 同じ名前が複数の場所にある。読み込まれるのは1つだけ。
+   - `history_incomplete: true` がある場合、読み込み枠に達したため集計は履歴の一部。未使用の断定や移動の提案を省く。
    - `unused`: 期間中に使われず、依頼にも合わなかったスキルの件数。
    - `used_but_not_offered`: AIが使ったのに Skill Omakase が候補に入れなかったスキル（使われ方の記録から）。`add_to_description` の語をそのSKILL.mdの description に足すと候補に入りやすくなる。語がなければ `router.py index refresh --keywords` を案内する。`installed` が偽なら、索引にないスキル（索引の置き場の外）なので `router.py index add-root` を案内する。
    - `offered_but_not_used`: 何度も候補に入ったのに一度も使われなかったスキル。説明が広すぎて関係のない依頼に出ている可能性がある。`action` の `router.py doctor --skill <名前>` で確かめ、「スキルの健康診断」の手順で説明の直し案を出す。
@@ -29,7 +30,7 @@ description: Use only when the user asks which skills to add (おすすめのス
 ## 使われ方の記録を見る・送る・「外れ」を伝える
 - 「使われ方の記録を見せて」: `skill-omakase-settings/router.py usage` を実行し、結果別の件数とよく使われたスキルを短く伝える。
 - 「記録を書き出して」「開発者に送りたい」: `router.py usage export` を実行し、書き出したファイルの場所と含まれるもの（`includes`）を伝える。内容の語は既定で含めず、利用者が望んだときだけ `--words` を付ける。送るかどうかと送り先は利用者が決める。こちらからは送らない。
-- 「さっきのスキル選びは外れ（合っていた）」: `router.py usage mark bad`（`good`）。特定のスキルなら `--skill <名前>`。直前に記録された依頼に付き、次の `report` の `marked_wrong` に出る。
+- 「さっきのスキル選びは外れ（合っていた）」: `router.py usage mark bad`（`good`）。特定のスキルなら `--skill <名前>`。フックが渡した会話の符号は --chat で指定する。conversation_required は対象を特定できず未記録という意味。対象の会話の直前の依頼に付き、次の `report` の `marked_wrong` に出る。
 - 記録を止める・消す: `router.py record off`（それまでの記録も消える）。消すだけなら `router.py usage forget`。
 
 ## 特定の作業に合うスキルを探す

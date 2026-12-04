@@ -16,6 +16,8 @@ PREFIX = "SKILL_OMAKASE_"
 LEGACY_PREFIX = "SKILL_ROUTER_"
 NAME = ".skill-omakase"
 LEGACY_NAME = ".skill-router-beta"
+INDEX_FORMAT = 5
+INDEX_NAME = f"skill-index-v{INDEX_FORMAT}.json"
 
 
 def adopt_legacy_env(environ=os.environ):

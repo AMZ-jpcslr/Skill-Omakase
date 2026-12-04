@@ -136,7 +136,7 @@ class SkillSuggest(unittest.TestCase):
         path.write_text('["SKILL.md"]\n' + json.dumps({"timestamp": "2026-11-26T01:00:00",
                         "type": "tool_use", "name": "Skill", "input": {"skill": "example"}}))
         os.utime(path, (since.timestamp()+86400,)*2)
-        self.assertIn("example", module["read_skill_use"](since, [10000]))
+        self.assertIn("example", module["read_history"](since, [10000])[1])
 
     def test_path_and_unknown_variables_survive_invocation_removal(self):
         from unittest.mock import patch

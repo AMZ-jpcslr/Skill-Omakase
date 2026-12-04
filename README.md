@@ -26,7 +26,7 @@ Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自�
 
 **1.0.0：Claude Code・Codex Desktop（Windows）**
 
-[1.0.0のリリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/tag/v1.0.0) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/Skill-Omakase/blob/main/assets/skill-omakase-demo.mp4)
+[最新の正式リリース](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/latest) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/Skill-Omakase/blob/main/assets/skill-omakase-demo.mp4)
 
 ## 1. 導入する
 
@@ -59,7 +59,7 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
 コマンドを使わず、アプリの画面だけで入れられます。
 
-1. [リリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/tag/v1.0.0)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
+1. [リリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/latest)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
 2. Codex Desktopで、展開したフォルダを作業フォルダとして開きます。
 3. Codex Desktopを一度終了して開き直します。
 4. **プラグイン（Plugins）** を開き、配布元で **Skill Omakase** を選んでインストールします。

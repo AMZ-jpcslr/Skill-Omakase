@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,19 +16,20 @@ import unicodedata
 import zlib
 
 HOME=Path.home()
-STATE=runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))["STATE_DIR"]
-INDEX=STATE/"skill-index.json"
+_paths=runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))
+STATE=_paths["STATE_DIR"]
+FORMAT=_paths["INDEX_FORMAT"]
+INDEX=STATE/_paths["INDEX_NAME"]
 ROOTS=STATE/"skill-roots.json"
 KEYWORDS=STATE/"skill-keywords.json"
-FEATURES=STATE/"skill-features.json"
+FEATURES=STATE/f"skill-features-v{FORMAT}.json"
 MAX_BYTES=12_000_000
 MAX_SKILLS=12_000
 MAX_DIRS=20_000
 NAME=re.compile(r"[a-z0-9][a-z0-9-]{0,79}\Z")
 DEFAULT=(HOME/".agents/skills", HOME/".codex/skills", HOME/".claude/skills")
 # Re-read metadata, including old entries skipped by the frontmatter reader.
-FORMAT=4
-READABLE_FORMATS=(1,2,3,FORMAT)
+READABLE_FORMATS=(1,2,3,4,FORMAT)
 DESCRIPTION_LIMIT=640
 OPEN=runpy.run_path(str(Path(__file__).with_name("open_routing.py")))
 # Cached features are valid only for the exact routing code that produced them.
@@ -134,18 +136,43 @@ def metadata(path,extra=None):
         extra["manual"]=bool(fields.get(b"manual"))
     return n,d[:DESCRIPTION_LIMIT]
 
-# Codex: agents/openai.yaml beside SKILL.md may say `policy: allow_implicit_invocation: false`.
-IMPLICIT_OFF=re.compile(rb"(?m)^policy:[ \t]*(?:#.*)?\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+allow_implicit_invocation:[ \t]*['\"]?false\b")
+def yaml_parser():
+    # Hook processes run with -I and installations need only Python.
+    name = "_skill_omakase_pyyaml"
+    if name not in sys.modules:
+        package = Path(__file__).resolve().parents[2] / "vendor/pyyaml/__init__.py"
+        spec = importlib.util.spec_from_file_location(name, package)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 def codex_manual(folder):
     f=folder/"agents"/"openai.yaml"
     try:
         if not plain(f,stat.S_ISREG):
-            return False
+            try:
+                f.lstat()
+            except FileNotFoundError:
+                return False
+            return True
         with f.open("rb") as h:
-            return bool(IMPLICIT_OFF.search(h.read(16384)+b"\n"))
+            raw = h.read(65537)
     except OSError:
+        return True
+    if len(raw) > 65536:
+        return True
+    yaml = yaml_parser()
+    try:
+        doc = yaml.safe_load(raw)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return True
+    if doc is None:
         return False
+    if not isinstance(doc, dict):
+        return True
+    policy = doc.get("policy", {})
+    return not isinstance(policy, dict) or str(policy.get("allow_implicit_invocation", True)).lower() != "true"
 
 def manual_stamp(folder):
     """Part of a row's stamp: a change of agents/openai.yaml is read again like a SKILL.md change."""
@@ -159,8 +186,20 @@ def scan(roots_to_scan,idx,changed=None):
     """Rebuild the index. With `changed` ({root: names of its folders that changed}), only those
     folders are walked again; rows under the root's other folders are kept as they are. A root
     missing from `changed` is walked whole."""
-    old=read_json(idx,{})
-    prev={x["path"]:x for x in old.get("records",[])} if isinstance(old,dict) and old.get("version")==FORMAT else {}
+    try:
+        old = read_json(idx, {})
+    except ValueError:
+        if not plain(idx, stat.S_ISREG):
+            raise
+        old = {}
+    previous = old.get("records") if isinstance(old, dict) and old.get("version") == FORMAT else None
+    if not isinstance(previous, list) or not all(
+        isinstance(row, dict) and all(isinstance(row.get(k), str) for k in ("path", "name", "description"))
+        for row in previous
+    ):
+        previous = []
+        changed = None
+    prev = {row["path"]: row for row in previous}
     records={}
     stats={"reused":0,"read":0,"skipped":0,"removed":0,"truncated":False}
     scanned=[]
@@ -512,6 +551,12 @@ def write_keywords(records,limit=None,runner=None,progress=None,stop=None,save_e
             time.sleep(.2)
     return stats
 
+def upgrade_index():
+    """Make the format-specific cache available to commands run before the first prompt."""
+    if not INDEX.exists() and plain(STATE / "skill-index.json", stat.S_ISREG):
+        scan((*DEFAULT, *roots()), INDEX)
+
+
 def command(argv):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="sub",required=True)
@@ -525,6 +570,8 @@ def command(argv):
     for verb in ("add-root","remove-root"):
         sub.add_parser(verb).add_argument("path")
     a=p.parse_args(argv)
+    if a.sub in ("find", "keywords", "status"):
+        upgrade_index()
     if a.sub in ("refresh","keywords"):
         result=scan((*DEFAULT,*roots()),INDEX) if a.sub=="refresh" else {}
         records=read_json(INDEX,{}).get("records",[])
@@ -552,19 +599,28 @@ def command(argv):
         result={"indexed":len(curr.get("records",[])),"with_keywords":len(kw),"extra_roots":[str(p) for p in roots()],
                 "auto":runpy.run_path(str(Path(__file__).with_name("auto_index.py")))["status"](globals())}
     else:
-        saved=roots()
         arg=Path(a.path).expanduser()
         if a.sub=="add-root":
             root=safe_root(arg)
             if root is None or not root.is_dir():p.error("choose a specific local directory of installed skills")
-            if root not in saved:
-                if len(saved)==16:p.error("too many extra roots")
-                saved.append(root)
         else:
             if not arg.is_absolute():p.error("absolute root required")
             root=arg.resolve(strict=False)
-            saved=[x for x in saved if x!=arg and x!=root]
-        write_json(ROOTS,[str(x) for x in saved])
-        result={"extra_roots":[str(x) for x in saved],"refresh_required":True}
+        rights = runpy.run_path(str(Path(__file__).with_name("find_command.py")))
+        with rights["STORE"]["locked"](STATE / "permissions.lock"):
+            saved = roots()
+            if a.sub == "add-root":
+                if root not in saved:
+                    if len(saved) == 16:
+                        p.error("too many extra roots")
+                    saved.append(root)
+            else:
+                saved = [x for x in saved if x != arg and x != root]
+            write_json(ROOTS, [str(x) for x in saved])
+            if a.sub == "remove-root" and root not in (p.resolve() for p in DEFAULT):
+                rights["remove_root_permission"](STATE, root)
+            result = {"extra_roots": [str(x) for x in saved], "refresh_required": True}
+            if a.sub == "add-root" and os.path.normcase(str(rights["claude_settings_file"]())) in rights["profiles"](STATE):
+                result["permissions"] = rights["status"](STATE)
     print(json.dumps(result,ensure_ascii=True))
     return 0

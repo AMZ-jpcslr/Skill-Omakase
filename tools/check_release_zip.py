@@ -27,6 +27,9 @@ REQUIRED = (
     "plugins/skill-omakase/.claude-plugin/plugin.json",
     "plugins/skill-omakase/.codex-plugin/plugin.json",
     "plugins/skill-omakase/hooks/hooks.json",
+    "plugins/skill-omakase/vendor/pyyaml/__init__.py",
+    "plugins/skill-omakase/vendor/pyyaml/loader.py",
+    "plugins/skill-omakase/vendor/pyyaml/LICENSE",
 )
 NOT_SHIPPED = re.compile(r"(?:^|/)(?:tests|tools|\.github|__pycache__)/|\.pyc$|(?:^|/)skill-(?:index|auto|router-settings)[^/]*\.json$|(?:^|/)settings\.json$")
 HOOK_FILE = re.compile(r"[\w./${}-]*?([\w-]+\.py)\b")

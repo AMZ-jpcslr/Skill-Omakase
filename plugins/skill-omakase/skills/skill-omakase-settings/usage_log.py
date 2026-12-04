@@ -35,7 +35,6 @@ import runpy
 import secrets
 import stat
 import sys
-import time
 import unicodedata
 
 HERE = Path(__file__).resolve().parent
@@ -44,9 +43,6 @@ STORE = runpy.run_path(str(HERE / "store.py"))
 LOG = STATE_DIR / "usage.jsonl"
 MARK = STATE_DIR / "usage-state.json"
 LOCK = STATE_DIR / "usage.lock"
-# Which conversation the user wrote in last, so `usage mark` applies to that conversation's request.
-CHAT = STATE_DIR / "usage-chat.json"
-CHAT_FRESH = 1800
 EXPORTS = STATE_DIR / "exports"
 KEEP_DAYS = 180
 MAX_ENTRIES = 5000
@@ -135,33 +131,6 @@ def chat_tag(session_id):
     return hashlib.sha256(str(session_id).encode()).hexdigest()[:10]
 
 
-def note_chat(session_id):
-    """Called for each request the routing hook sees: the conversation the user is writing in now."""
-    tag = chat_tag(session_id)
-    if not tag:
-        return
-    try:
-        if json.loads(CHAT.read_text(encoding="utf-8")).get("c") == tag:
-            os.utime(CHAT)
-            return
-    except (OSError, ValueError, AttributeError):
-        pass
-    try:
-        STORE["write_json"](CHAT, {"c": tag})
-    except OSError:
-        pass
-
-
-def _current_chat():
-    try:
-        if time.time() - CHAT.stat().st_mtime > CHAT_FRESH:
-            return None
-        c = json.loads(CHAT.read_text(encoding="utf-8")).get("c")
-        return c if isinstance(c, str) else None
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
 def outcome(offered, used, searched=False):
     if used:
         return "hit" if set(used) & set(offered) else "found_by_search" if searched else "found_elsewhere"
@@ -227,20 +196,23 @@ def prune():
 
 
 def forget():
-    for p in (LOG, MARK, CHAT):
+    for p in (LOG, MARK, STATE_DIR / "usage-chat.json"):
         try:
             p.unlink()
         except OSError:
             pass
 
 
-def mark(verdict, skill=None, today=None):
-    """The user's verdict on the latest recorded pick (or on one skill of it) of the conversation
-    the user wrote in last; when that is not known, the latest pick of any conversation."""
+def mark(verdict, skill=None, today=None, chat=None):
+    """Apply feedback to the requesting conversation, including when two hosts run at once."""
     entries, _ = read_all(today)
-    chat = _current_chat()
+    if chat is None:
+        session = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+        chat = chat_tag(session)
     if chat:
         entries = [e for e in entries if e.get("c") == chat]
+    elif entries:
+        return {"error": "conversation_required"}
     if not entries:
         return {"error": "nothing_recorded"}
     last = entries[-1]
@@ -375,6 +347,7 @@ def command(argv):
     m = sub.add_parser("mark", help="your verdict on the latest pick")
     m.add_argument("verdict", choices=("good", "bad"))
     m.add_argument("--skill")
+    m.add_argument("--chat", help="conversation tag supplied by the prompt hook")
     sub.add_parser("forget", help="remove the record")
     a = p.parse_args(argv)
     if a.cmd in (None, "summary"):
@@ -382,7 +355,7 @@ def command(argv):
     elif a.cmd == "export":
         out = export(a.days, a.words, a.out)
     elif a.cmd == "mark":
-        out = mark(a.verdict, a.skill)
+        out = mark(a.verdict, a.skill, chat=a.chat)
     else:
         forget()
         out = {"forgotten": True}

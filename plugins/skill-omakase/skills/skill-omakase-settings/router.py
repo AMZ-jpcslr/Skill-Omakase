@@ -14,7 +14,9 @@ import time
 import unicodedata
 
 HOME = Path.home()
-STATE = runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))["STATE_DIR"] / "settings.json"
+_paths = runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))
+STATE = _paths["STATE_DIR"] / "settings.json"
+INDEX = STATE.parent / _paths["INDEX_NAME"]
 EVENT = "UserPromptSubmit"
 # A to-do list the agent writes for its own work (Claude Code's task tools) is routed item by item,
 # so a step of a longer job ("…して、テストを書いて、pushして") gets its own candidates.
@@ -195,12 +197,18 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
     # "今回はスキルを使わないで" holds for the whole turn, the agent's own to-do list included;
     # the next request sets it again (on or off).
     note_opt_out(e.get("session_id"),bool(OPT_OUT.search(clean)))
-    # The conversation the user writes in now, so "the last pick was wrong" applies to its request.
-    if c.get("record_gaps",True) and e.get("session_id"):
-        try:
-            read_usage_module()["note_chat"](e.get("session_id"))
-        except (OSError,ValueError,TypeError,KeyError,RuntimeError):
-            pass
+    out = route_prompt(e, c, idx, prompt, clean, show_summary)
+    # Hosts without a session id in the shell can pass this turn's opaque tag explicitly.
+    if (c.get("record_gaps", True) and e.get("session_id") and not OPT_OUT.search(clean)
+            and re.search(r"スキル選び|スキル選択.{0,20}(?:外れ|合って|評価)|usage\s+mark|last skill pick", clean, re.I)):
+        tag = read_usage_module()["chat_tag"](e["session_id"])
+        hint = f"利用者がスキル選択の評価を頼んだ場合、usage mark の引数に --chat {tag} を付ける。"
+        block = out.setdefault("hookSpecificOutput", {"hookEventName": EVENT})
+        block["additionalContext"] = (block.get("additionalContext", "") + "\n" + hint).strip()
+    return out
+
+
+def route_prompt(e, c, idx, prompt, clean, show_summary):
     if not clean or SMALL.fullmatch(clean) or OPT_OUT.search(clean) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b",clean,re.I):
         return {}
     work=idx["OPEN"]["work_clauses"](prompt)
@@ -349,7 +357,7 @@ def PICKS_LINE(japanese=True):
             "依頼が返答を本文だけに限ったとき（「本文だけ」「説明不要」など）や、機械で読む形式（JSONだけなど）を指定したときは書かない。")
 
 def has_index():
-    return (STATE.parent/"skill-index.json").is_file()
+    return INDEX.is_file()
 
 # What the request finally asks for, in the agent's words. The router reads only the user's words,
 # so a word of a preparatory step or of a place the work passes through ("GitHubから最新を取ってきて、
