@@ -22,6 +22,7 @@ import time
 import unicodedata
 
 STATE_DIR = runpy.run_path(str(Path(__file__).resolve().parent / "state_dir.py"))["STATE_DIR"]
+STORE = runpy.run_path(str(Path(__file__).resolve().parent / "store.py"))
 LOG = STATE_DIR / "no-fit.jsonl"
 MARK = STATE_DIR / "no-fit-state.json"
 KEEP_DAYS = 180
@@ -85,28 +86,105 @@ def _tool_calls(node):
             stack.extend(x)
 
 
-# The agent running Skill Omakase's own search (router.py index find), in either host's log format.
-SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b")
+# The agent running Skill Omakase's own search, in either host's log format: router.py index find,
+# or the launcher in the state folder that runs it (find_command.py).
+SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b|" + re.escape(STATE_DIR.name) + r"[/\\]+find\.py\b")
+
+# A skill counts as used when its instructions were read: the Skill tool, a file-reading tool
+# (Read), or a shell command that prints a file. A SKILL.md path in a listing, an existence check
+# (test -f, ls, Glob) or a search is not a use; neither is a call that failed or was refused.
+READ_TOOLS = {"read", "view", "read_file", "readfile"}
+SHELL_TOOLS = {"bash", "shell", "exec_command", "local_shell", "local_shell_call", "powershell", "container.exec", "shell_command"}
+READ_COMMAND = re.compile(r"(?:^|[\s;&|(\\/\"'])(?:cat|type|head|tail|sed|awk|less|more|bat|nl|get-content|gc)(?:\.exe)?(?=[\s\"'])", re.I)
+
+
+def _args_text(args):
+    return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+
+
+def _call_reads(call):
+    """Skill names whose instructions this tool call read."""
+    name = str(call.get("name") or call.get("type") or "").lower()
+    args = call.get("input") or call.get("arguments") or call.get("action") or ""
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args)
+            args = parsed if isinstance(parsed, (dict, list)) else args
+        except ValueError:
+            pass
+    if name == "skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
+        return {args["skill"].split(":")[-1].lower()}
+    if name in READ_TOOLS and isinstance(args, dict):
+        target = args.get("file_path") or args.get("path") or ""
+        return {m.group(1).lower() for m in SKILL_PATH.finditer(str(target))}
+    cmd = None
+    if isinstance(args, dict):
+        cmd = args.get("command", args.get("cmd"))
+    elif name in SHELL_TOOLS:
+        cmd = args
+    if cmd is None:
+        return set()
+    cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd)
+    found = set()
+    # Each part of a compound command is judged on its own: `test -f x && cat y` reads y only.
+    for part in re.split(r"&&|\|\||[;\n|]", cmd):
+        if READ_COMMAND.search(" " + part.strip()):
+            found |= {m.group(1).lower() for m in SKILL_PATH.finditer(part)}
+    return found
 
 
 def _searched(o):
     for call in _tool_calls(o):
         args = call.get("input") or call.get("arguments") or call.get("action") or ""
-        if SEARCHED.search(args if isinstance(args, str) else json.dumps(args)):
+        if SEARCHED.search(_args_text(args)):
             return True
     return False
 
 
 def _opened(o):
-    """Skill names one transcript record opened: the Skill tool, or a SKILL.md path in any tool call."""
+    """Skill names one transcript record read (see _call_reads)."""
     found = set()
     for call in _tool_calls(o):
-        args = call.get("input") or call.get("arguments") or call.get("action") or ""
-        if call.get("name") == "Skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
-            found.add(args["skill"].split(":")[-1].lower())
-        for m in SKILL_PATH.finditer(args if isinstance(args, str) else json.dumps(args)):
-            found.add(m.group(1).lower())
+        found |= _call_reads(call)
     return found
+
+
+def _calls(o):
+    """(call id, skill names read) for each tool call in one transcript record."""
+    for call in _tool_calls(o):
+        names = _call_reads(call)
+        if names:
+            yield call.get("id") or call.get("call_id"), names
+
+
+def _failed_results(o):
+    """Ids of tool calls this record reports as failed or refused: a Claude Code tool_result with
+    is_error, or a Codex function_call_output whose exit code is not 0."""
+    stack = [o]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            if x.get("type") == "tool_result" and x.get("is_error") and isinstance(x.get("tool_use_id"), str):
+                yield x["tool_use_id"]
+                continue
+            if x.get("type") in ("function_call_output", "custom_tool_call_output") and isinstance(x.get("call_id"), str):
+                out = x.get("output")
+                code = None
+                if isinstance(out, str):
+                    try:
+                        meta = json.loads(out).get("metadata", {})
+                        code = meta.get("exit_code") if isinstance(meta, dict) else None
+                    except (ValueError, AttributeError):
+                        m = re.search(r"(?:Exit code|exit_code)[:=]\s*(-?\d+)", out)
+                        code = int(m.group(1)) if m else None
+                elif isinstance(out, dict):
+                    code = (out.get("metadata") or {}).get("exit_code") if isinstance(out.get("metadata"), dict) else out.get("exit_code")
+                if isinstance(code, int) and code != 0:
+                    yield x["call_id"]
+                continue
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
 
 
 def last_turn(path, keep_own=False, detail=False):
@@ -123,7 +201,8 @@ def last_turn(path, keep_own=False, detail=False):
         if size > TAIL_BYTES:
             f.readline()
         lines = f.read().splitlines()
-    prompt, opened, searched = None, set(), False
+    prompt, searched = None, False
+    reads = []          # [(call id or None, names)], in order
     for raw in lines:
         if not raw.strip():
             continue
@@ -145,10 +224,14 @@ def last_turn(path, keep_own=False, detail=False):
         if start is not None:
             # A slash command or a host notice starts a turn that is not a request in words.
             prompt = None if start.lstrip().startswith("<") else start
-            opened, searched = set(), False
+            reads, searched = [], False
             continue
-        opened |= _opened(o)
+        failed = set(_failed_results(o))
+        if failed:
+            reads = [(i, n) for i, n in reads if i is None or i not in failed]
+        reads.extend(_calls(o))
         searched = searched or _searched(o)
+    opened = set().union(*(n for _, n in reads)) if reads else set()
     opened = opened if keep_own else opened - OWN
     return (prompt, opened, searched) if detail else (prompt, opened)
 
@@ -242,24 +325,23 @@ def read_entries(today=None):
 
 
 def _write_json(path, data):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    STORE["write_json"](path, data)
 
 
 def append(entry):
-    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if LOG.is_symlink():
-        return
-    with LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    # Old entries go once the file has grown; the last KEEP_DAYS days and MAX_ENTRIES stay.
-    if LOG.stat().st_size > 400_000:
-        kept = read_entries()
-        tmp = LOG.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in kept), encoding="utf-8")
-        os.replace(tmp, LOG)
+    """Append under the caller's lock. Entries past KEEP_DAYS go as soon as there are any; the
+    file is also cut to MAX_ENTRIES once it has grown."""
+    since = (date.today() - timedelta(days=KEEP_DAYS)).isoformat()
+    STORE["append_line"](LOG, entry, since, read_entries, 400_000)
+
+
+def prune():
+    """Drop entries past KEEP_DAYS now, even when nothing new is appended (run at the end of a turn)."""
+    try:
+        with STORE["locked"](STATE_DIR / "no-fit.lock", wait=0):
+            STORE["prune"](LOG, (date.today() - timedelta(days=KEEP_DAYS)).isoformat(), read_entries)
+    except (TimeoutError, OSError):
+        pass
 
 
 def forget():
@@ -351,16 +433,22 @@ def record(event, idx, narrow_pick, skip=lambda text: False, host="codex", today
         return {}
     # A turn can end more than once (background work finishing); it is recorded once.
     key = hashlib.sha256((str(event.get("session_id")) + "\0" + clean).encode()).hexdigest()[:20]
-    try:
-        mark = json.loads(MARK.read_text(encoding="utf-8")) if plain_file(MARK) else {}
-    except (OSError, ValueError):
-        mark = {}
-    if key in mark.get("recent", []):
-        return {}
-    mark["recent"] = (mark.get("recent", []) + [key])[-50:]
-    _write_json(MARK, mark)
     today = today or datetime.now(timezone.utc).astimezone().date()
     entry = {"d": today.isoformat(), "h": host, "w": words}
-    append(entry)
-    line = _notice(entry, today)
+    try:
+        # The duplicate check and the append are one step, so conversations ending together
+        # each get their line and a turn that ends twice gets one.
+        with STORE["locked"](STATE_DIR / "no-fit.lock"):
+            try:
+                mark = json.loads(MARK.read_text(encoding="utf-8")) if plain_file(MARK) else {}
+            except (OSError, ValueError):
+                mark = {}
+            if key in mark.get("recent", []):
+                return {}
+            mark["recent"] = (mark.get("recent", []) + [key])[-50:]
+            _write_json(MARK, mark)
+            append(entry)
+            line = _notice(entry, today)
+    except TimeoutError:
+        return {}
     return {"systemMessage": line} if line else {}

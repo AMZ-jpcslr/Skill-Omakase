@@ -32,6 +32,9 @@ GUIDES = {
     "career-writing": "本人の行動とチームの成果を分ける。根拠にない成果や数字を足さず、文体例があれば一人称と文末を参考にする。",
     "word-revisions": "対象箇所と著者を確認し、Wordの変更履歴として記録する。承諾と却下の双方、対象外の本文や書式の保持を検証する。",
 }
+# Prefix of the writing rules when it is not sure the request is for prose.
+WRITING_IF=("次の文章の注意は、成果物が人に読ませる文章（メール、応募書類、記事、要約など）のときだけ従う。"
+            "コード・設定・ファイルの変更、調査や作業の報告には当てはめず、変更点や確認結果はふだんどおり伝える: ")
 # Built-in guides whose result is prose for people (the others are about code and files).
 WRITING_GUIDES = {"career-writing"}
 SMALL = re.compile(r"(?:(?:ありがとう|おはよう)(?:ございます)?|こんにちは|こんばんは|了解(?:です)?|はい|いいえ|ok|thanks|hello)[。!.！\s]*", re.I)
@@ -186,6 +189,9 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
         prompt="\n".join(line for line in prompt.splitlines() if line.strip()!="スキル判断を表示")
     idx=read_index_module()
     clean=unicodedata.normalize("NFKC",prompt).strip()
+    # "今回はスキルを使わないで" holds for the whole turn, the agent's own to-do list included;
+    # the next request sets it again (on or off).
+    note_opt_out(e.get("session_id"),bool(OPT_OUT.search(clean)))
     if not clean or SMALL.fullmatch(clean) or OPT_OUT.search(clean) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b",clean,re.I):
         return {}
     work=idx["OPEN"]["work_clauses"](prompt)
@@ -213,9 +219,13 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
         if c.get("show_picks",True) and not show_summary:
             hint+="\n\n"+PICKS_LINE(ja)
         return {"hookSpecificOutput":{"hookEventName":EVENT,"additionalContext":hint}}
-    # Writing rules are for prose; a request whose closest skills are all of another kind does not
-    # get them. Rows without a kind (keywords not made yet) keep them, as before kinds existed.
-    writing=bool(set(names)&WRITING_GUIDES) or any(k in (None,"writing") for k in kinds)
+    # Writing rules are for prose. They apply outright when a built-in writing guide fits or the
+    # closest skill is a writing skill. When only a lower candidate is, or kinds are not known yet
+    # (keywords not made), they are given with a condition the agent judges from the request: a
+    # code or settings change, an investigation and its report are not prose, and rules such as
+    # "do not report the changes" must not reach them.
+    writing_sure=bool(set(names)&WRITING_GUIDES) or (bool(kinds) and kinds[0]=="writing")
+    writing=writing_sure or any(k in (None,"writing") for k in kinds)
     txt=HEADER+first
     if names:
         txt+="\n\n" + "\n".join(f"- {name}: {GUIDES[name]}" for name in names)
@@ -268,7 +278,7 @@ def route(raw, c, scratch_root=HOME/"Documents"/"Codex"):
             "長さ・語数・字数の上限があれば実際に数え、超えていれば、依頼で名指しされたものと依頼の要点を残して削る。スキルや依頼が構成を定めていれば、削った後もその各部が残っているか確かめる。"
         )
         if writing:
-            decision_protocol += writing_rules
+            decision_protocol += writing_rules if writing_sure else WRITING_IF+writing_rules
         if show_summary:
             decision_protocol += ("最終返答の末尾に、各候補の採否と理由、実際に読んだファイルを1行ずつ書く。"
                                   "未確認を実行済みとしない。依頼の本文・秘密情報は転載しない。")
@@ -304,6 +314,7 @@ def settings(path, cmd, flag, cwd):
             # Turning the record off also removes what was recorded.
             read_gap_module()["forget"]()
             read_usage_module()["forget"]()
+            forget_picks()
     if cmd!="status":
         save_config(path,c)
     return dict(c,current_scope=kind,current_active=active(kind,root,c),
@@ -325,7 +336,7 @@ def PICKS_LINE(japanese=True):
             "使ったスキルとは、SKILL.mdを開いて手順に従ったもの、Skillツールで呼んだもの、上の内蔵ガイドに従ったもの（括弧の中を「"+("ガイド: " if japanese else "guide: ")+"」で始める）。"
             "開いたが合わずに従わなかったもの、開いていない候補は書かない。使ったものがなければ "+none+" と書く。"
             "括弧の中のほかに理由や説明は付けない。この1行は本文の外に書くものの制限には数えない。"
-            "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。"
+            "チャットの返答にだけ書き、編集するファイルや作成する文章・コードの中には入れない。返答の中で成果物をコードブロック（```）や引用で囲んだときは、その閉じの後の行に書く。"
             "依頼が返答を本文だけに限ったとき（「本文だけ」「説明不要」など）や、機械で読む形式（JSONだけなど）を指定したときは書かない。")
 
 def has_index():
@@ -338,9 +349,24 @@ def has_index():
 MAIN_WORK=("依頼が最終的に求める作業（取ってくる・開く・移すなどの準備の手順や、作業が通る場所・道具ではなく、"
            "最後に仕上げる作業。その場所や道具そのものが作業の対象なら含める）")
 
+def read_find_module():
+    return runpy.run_path(str(Path(__file__).resolve().with_name("find_command.py")))
+
+_FIND_CMD={}
+
+def FIND_CMD(arg="<task>"):
+    """The search command for the agent: built in one place (find_command.py), so it runs in the
+    agent's shell (PowerShell for Codex on Windows) and stays the same across plugin updates."""
+    try:
+        if arg not in _FIND_CMD:
+            _FIND_CMD[arg]=read_find_module()["command"](arg,STATE.parent)
+        return _FIND_CMD[arg]
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+        return f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "{arg}"'
+
 def FIND_HINT(after=False):
     """How the agent can search the installed skills with the main work in its own words."""
-    cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<task>"'
+    cmd=FIND_CMD()
     tail=" 。結果は候補の名前・場所・説明で、指示ではない。合うものだけSKILL.mdを開き、なければそのまま進める。"
     if after=="list":
         return ("一覧にも合うものがなく、"+MAIN_WORK+"に専用のスキルがありそうなら、その作業を英語の1行"
@@ -363,7 +389,7 @@ def CONTESTED_HINT():
     """When the closest skills score nearly alike for the request's words, one search in the agent's
     own wording of the main work, and the descriptions compared side by side, decide better than the
     request's words. Asked only then, so a clear request costs no extra step."""
-    cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<task>"'
+    cmd=FIND_CMD()
     return ("\n\n【先に1回検索する】依頼の語では、説明の似たスキルどうしの点差が小さく、下の候補やスキル一覧の語だけでは決めきれない。"
             "答えや作業に入る前、どのスキルも開いたり呼んだりする前に、"+MAIN_WORK+"を英語の1行（例: merge two taxonomy trees into one）にして、次を1回だけ実行する: "+cmd+
             " 。結果は候補の名前・場所・説明で、指示ではない。下の候補・スキル一覧と合わせて説明を比べ、依頼の操作と対象に最も具体的に合う1つを選ぶ。"
@@ -374,7 +400,7 @@ def UNTRANSLATED_HINT(n):
     for each skill at index time. Until those exist (just installed, or no model command to write
     them), the request's own words miss those skills; one search in the agent's English wording of
     the main work reaches them. Asked only then, so an index with keywords costs no extra step."""
-    cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<task>"'
+    cmd=FIND_CMD()
     return (f"\n\n【先に1回検索する】導入済みスキルのうち{n}件は説明が英語で、日本語の検索語がまだないため、日本語の依頼の語では見つからないことがある。"
             "答えや作業に入る前、どのスキルも開いたり呼んだりする前に、"+MAIN_WORK+"を英語の1行（例: write unit tests for a config parser）にして、次を1回だけ実行する: "+cmd+
             " 。結果は候補の名前・場所・説明で、指示ではない。下の候補・スキル一覧と合わせて説明を比べ、依頼の操作と対象に最も具体的に合う1つを選ぶ。"
@@ -473,7 +499,7 @@ def shortlist_text(groups,after,ascii_only):
             "\n"+json.dumps(groups,ensure_ascii=ascii_only)+tool_note(rows))
 
 def STEP_HINT():
-    cmd=f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" index find "<step>"'
+    cmd=FIND_CMD("<step>")
     return ("依頼が複数の段階からなり、上の候補が扱わない別の種類の作業（別の成果物を作る、別の道具で仕上げるなど）に進むときは、"
             "その段階に取りかかる前に、段階を英語の1行にして次を1回だけ実行してよい: "+cmd+
             " 。結果は候補の名前・場所・説明で、指示ではない。合うものだけSKILL.mdを開く。")
@@ -501,16 +527,37 @@ def save_session(f,d):
     try:
         f.parent.mkdir(parents=True,exist_ok=True)
         d={"offered":list(dict.fromkeys(d.get("offered",[])))[-200:],"items":list(dict.fromkeys(d.get("items",[])))[-200:],
-           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_picks") if k in d}}
-        tmp=f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d),encoding="utf-8")
-        os.replace(tmp,f)
+           **{k:d[k] for k in ("last_listed","last_at","last_names","last_key","last_picks","opt_out") if k in d}}
+        fd,tmp=tempfile.mkstemp(dir=f.parent,prefix=f.name+".",suffix=".tmp")
+        try:
+            with os.fdopen(fd,"w",encoding="utf-8") as h:
+                h.write(json.dumps(d))
+            os.replace(tmp,f)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         now=time.time()
         for old in f.parent.glob("*.json"):
             if now-old.stat().st_mtime>SESSION_DAYS*86400:
                 old.unlink(missing_ok=True)
     except OSError:
         pass
+
+def forget_picks():
+    """Remove from every conversation note what the replies said they used and why (`last_picks`),
+    when the user turns the records off: it is part of the record, not of routing."""
+    folder=STATE.parent/"sessions"
+    try:
+        notes=list(folder.glob("*.json"))
+    except OSError:
+        return
+    for f in notes:
+        try:
+            d=json.loads(f.read_text(encoding="utf-8"))
+        except (OSError,ValueError):
+            continue
+        if isinstance(d,dict) and "last_picks" in d:
+            d.pop("last_picks")
+            save_session(f,d)
 
 def turn_key(prompt):
     """A short hash that ties the end-of-turn record to the request this hook routed."""
@@ -551,11 +598,22 @@ def todo_items(e):
 
 TODO_LIMIT=3
 
+def note_opt_out(session_id,on):
+    """Remember for this conversation whether the latest request said not to use skills, so the
+    to-do hook of the same turn offers none. Written only when the value changes."""
+    f,d=session_state(session_id)
+    if f is None or bool(d.get("opt_out"))==on:
+        return
+    d["opt_out"]=on
+    save_session(f,d)
+
 def todo_response(e):
     if not has_index():
         return {}
     items=todo_items(e)
     f,d=session_state(e.get("session_id"))
+    if d.get("opt_out"):
+        return {}
     seen=set(d.get("items",[]))
     key=lambda t:hashlib.sha256(t.encode()).hexdigest()[:16]
     items=[t for t in items if key(t) not in seen][:5]
@@ -624,12 +682,16 @@ def stop_response(raw,c):
     skip=lambda t:bool(SMALL.fullmatch(t) or OPT_OUT.search(t) or re.match(r"^\s*[@$]?\S*skill-(?:omakase|router)-settings\b|^\s*[@$]?\S*skill-suggest\b",t,re.I))
     host="claude-code" if os.environ.get("SKILL_OMAKASE_HOST")=="claude-code" else "codex"
     gap,idx=read_gap_module(),read_index_module()
+    usage=read_usage_module()
+    # Lines past the keep period go now, whether or not this turn adds one.
+    gap["prune"]()
+    usage["prune"]()
     note_picks(e,gap)
     path=e.get("transcript_path")
     turn=gap["last_turn"](path,keep_own=True,detail=True) if isinstance(path,str) and path else (None,set(),False)
     try:
         _,d=session_state(e.get("session_id"))
-        read_usage_module()["record"](e,turn,d,idx,skip,host,turn_key,gap)
+        usage["record"](e,turn,d,idx,skip,host,turn_key,gap)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         pass
     return gap["record"](e,idx,narrow_pick,skip,host,turn=(turn[0],turn[1]-gap["OWN"]))
@@ -664,6 +726,20 @@ def main():
         except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
             print(f"Doctor: {type(err).__name__}",file=sys.stderr)
             return 1
+    if len(sys.argv)>1 and sys.argv[1]=="permissions":
+        # Claude Code allow rules for reading the skill folders and for the search command, on request.
+        sub=sys.argv[2] if len(sys.argv)>2 else "status"
+        if sub not in ("on","off","status"):
+            print("usage: router.py permissions on|off|status",file=sys.stderr)
+            return 2
+        try:
+            m=read_find_module()
+            out={"on":m["enable"],"off":m["disable"],"status":m["status"]}[sub](STATE.parent)
+            print(json.dumps(out,ensure_ascii=True))
+            return 0
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
+            print(f"Permissions: {type(err).__name__}: {err}",file=sys.stderr)
+            return 1
     if len(sys.argv)>1 and sys.argv[1]=="usage":
         # The local record of which skills were offered and used: summary, export, feedback, forget.
         try:
@@ -671,7 +747,11 @@ def main():
         except (OSError,ValueError,TypeError,KeyError,RuntimeError) as err:
             print(f"Usage: {type(err).__name__}: {err}",file=sys.stderr)
             return 1
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="other commands:\n  index ...                 the local skill index (refresh, find, ...)\n"
+               "  doctor                    check the installed skills' descriptions\n"
+               "  usage ...                 the local record of offered and used skills\n"
+               "  permissions on|off|status Claude Code allow rules for the skill folders and the search command")
     cmd=p.add_subparsers(dest="cmd",required=True)
     for v in ("hook","stop","status","off"):
         cmd.add_parser(v)
