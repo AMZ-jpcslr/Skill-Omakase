@@ -55,12 +55,15 @@ def norm(s):
 
 
 def jsonl(path, byte_budget):
-    """Yield (line, obj) from a JSON-lines file; stop at the shared byte budget."""
+    """Yield complete raw lines within a shared byte limit. A negative balance means truncated."""
     if not plain_file(path):
         return
     try:
         with path.open("rb") as f:
-            for raw in f:
+            while byte_budget[0] >= 0:
+                raw = f.readline(byte_budget[0] + 1)
+                if not raw:
+                    break
                 byte_budget[0] -= len(raw)
                 if byte_budget[0] < 0:
                     return
@@ -100,63 +103,63 @@ def recent_files(root, pattern, since):
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def read_prompts(since, budget):
-    """[(host, datetime, project or None, text)] from the hosts' own prompt history."""
-    out = []
-    for raw in jsonl(CLAUDE_HOME / "history.jsonl", budget):
-        try:
-            o = json.loads(raw)
-            t = when(o.get("timestamp"))
-            if t and t >= since and isinstance(o.get("display"), str):
-                out.append(("claude-code", t, o.get("project"), o["display"]))
-        except (ValueError, AttributeError):
-            continue
-    if not out:
-        # Older or trimmed installs: the session transcripts hold the user's turns too.
-        # (Claude Code's history shows pasted text as a placeholder, so the two are not mixed.)
-        for path in recent_files(CLAUDE_HOME / "projects", "*/*.jsonl", since):
-            for raw in jsonl(path, budget):
-                if b'"type":"user"' not in raw.replace(b" ", b""):
-                    continue
-                try:
-                    o = json.loads(raw)
-                    t = when(o.get("timestamp"))
-                    text = text_of((o.get("message") or {}).get("content"))
-                    if (o.get("type") == "user" and not o.get("isMeta") and t and t >= since
-                            and text.strip() and not text.lstrip().startswith("<")):
-                        out.append(("claude-code", t, o.get("cwd"), text))
-                except (ValueError, AttributeError):
-                    continue
-    codex = []
-    for raw in jsonl(CODEX_HOME / "history.jsonl", budget):
-        try:
-            o = json.loads(raw)
-            t = when(o.get("ts"))
-            if t and t >= since and isinstance(o.get("text"), str):
-                codex.append(("codex", t, None, o["text"]))
-        except (ValueError, AttributeError):
-            continue
-    # history.persistence may be off for some chats; the session logs hold the user's turns too.
-    for path in recent_files(CODEX_HOME / "sessions", "**/*.jsonl", since):
-        for raw in jsonl(path, budget):
-            if b'"user_message"' not in raw:
-                continue
+def read_history(since, budget):
+    """Collect requests and skill reads in one pass over each session within a shared byte limit."""
+    prompts = []
+    used = defaultdict(set)
+    for host, directory in (("claude-code", CLAUDE_HOME), ("codex", CODEX_HOME)):
+        for raw in jsonl(directory / "history.jsonl", budget):
             try:
-                o = json.loads(raw)
-                p = o.get("payload") or {}
-                t = when(o.get("timestamp"))
-                if p.get("type") == "user_message" and t and t >= since and isinstance(p.get("message"), str):
-                    codex.append(("codex", t, None, p["message"]))
+                row = json.loads(raw)
+                if host == "claude-code":
+                    stamp, text, project = when(row.get("timestamp")), row.get("display"), row.get("project")
+                else:
+                    stamp, text, project = when(row.get("ts")), row.get("text"), None
+                if stamp and stamp >= since and isinstance(text, str):
+                    prompts.append((host, stamp, project, text))
             except (ValueError, AttributeError):
                 continue
-    out += codex
+    # Claude's history substitutes placeholders for pasted text. Use its session prompts only
+    # when history is absent; both hosts' session tool records are always relevant.
+    claude_fallback = not any(row[0] == "claude-code" for row in prompts)
+    for host, directory, pattern in (("claude-code", CLAUDE_HOME / "projects", "*/*.jsonl"),
+                                     ("codex", CODEX_HOME / "sessions", "**/*.jsonl")):
+        for path in recent_files(directory, pattern, since):
+            if budget[0] < 0:
+                break
+            for raw in jsonl(path, budget):
+                possible_read = b"SKILL.md" in raw or b'"Skill"' in raw
+                possible_prompt = (host == "claude-code" and claude_fallback and b'"user"' in raw
+                                   or host == "codex" and b'"user_message"' in raw)
+                if not possible_read and not possible_prompt:
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                stamp = when(row.get("timestamp"))
+                if not stamp or stamp < since:
+                    continue
+                if possible_read:
+                    collect_skill_use(row, stamp.date(), used)
+                if possible_prompt and host == "claude-code" and row.get("type") == "user" and not row.get("isMeta"):
+                    message = row.get("message")
+                    text = text_of(message.get("content")) if isinstance(message, dict) else ""
+                    if text.strip() and not text.lstrip().startswith("<"):
+                        prompts.append((host, stamp, row.get("cwd"), text))
+                if possible_prompt and host == "codex":
+                    payload = row.get("payload")
+                    if isinstance(payload, dict) and payload.get("type") == "user_message" and isinstance(payload.get("message"), str):
+                        prompts.append((host, stamp, None, payload["message"]))
     seen, unique = set(), []
-    for host, t, project, text in sorted(out, key=lambda x: x[1], reverse=True):
+    for host, t, project, text in sorted(prompts, key=lambda x: x[1], reverse=True):
         key = (t.date(), text.strip())
         if text.strip() and key not in seen:
             seen.add(key)
             unique.append((host, t, project, text[:MAX_PROMPT_CHARS]))
-    return unique[:MAX_PROMPTS]
+    return unique[:MAX_PROMPTS], used
 
 
 def tool_calls(node):
@@ -173,35 +176,19 @@ def tool_calls(node):
             stack.extend(x)
 
 
-def read_skill_use(since, budget):
-    """{skill name: set(days)} for skills an agent opened or invoked (not merely listed)."""
-    used = defaultdict(set)
-    logs = recent_files(CLAUDE_HOME / "projects", "*/*.jsonl", since) + recent_files(CODEX_HOME / "sessions", "**/*.jsonl", since)
-    for path in logs:
-        for raw in jsonl(path, budget):
-            if b"SKILL.md" not in raw and b'"Skill"' not in raw:
-                continue
-            try:
-                o = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(o, dict):
-                continue
-            t = when(o.get("timestamp"))
-            if not t or t < since:
-                continue
-            for call in tool_calls(o):
-                args = call.get("input") or call.get("arguments") or call.get("action") or ""
-                if call.get("name") == "Skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
-                    used[args["skill"].split(":")[-1]].add(t.date())
-                for m in SKILL_PATH.finditer(args if isinstance(args, str) else json.dumps(args)):
-                    used[m.group(1).lower()].add(t.date())
-    return used
+def collect_skill_use(row, day, used):
+    for call in tool_calls(row):
+        args = call.get("input") or call.get("arguments") or call.get("action") or ""
+        if call.get("name") == "Skill" and isinstance(args, dict) and isinstance(args.get("skill"), str):
+            used[args["skill"].split(":")[-1]].add(day)
+        for match in SKILL_PATH.finditer(args if isinstance(args, str) else json.dumps(args)):
+            used[match.group(1).lower()].add(day)
 
 
 def engine():
     os.environ.setdefault("SKILL_OMAKASE_STATE_DIR", str(runpy.run_path(str(CORE / "state_dir.py"))["STATE_DIR"]))
     L = runpy.run_path(str(CORE / "local_index.py"))
+    L["upgrade_index"]()
     R = runpy.run_path(str(CORE / "router.py"))
     return L, R
 
@@ -494,8 +481,8 @@ def analyse(days=60, today=None, include_public=True):
     today = today or datetime.now(timezone.utc)
     since = today - timedelta(days=days)
     budget = [MAX_LOG_BYTES]
-    prompts = read_prompts(since, budget)
-    used = read_skill_use(since, budget)
+    prompts, used = read_history(since, budget)
+    incomplete = budget[0] < 0
     index = L["read_json"](L["INDEX"], {})
     all_records = index.get("records", []) if isinstance(index, dict) else []
     records = L["with_keywords"](L["one_per_name"](all_records))
@@ -538,7 +525,9 @@ def analyse(days=60, today=None, include_public=True):
     report = {"period_days": days, "prompts_read": len(prompts), "work_requests": work,
               "hosts": dict(hosts), "installed_skills": len(names),
               "settings": [], "gaps": [], "public": []}
-    if not prompts:
+    if incomplete:
+        report["history_incomplete"] = True
+    if not prompts and not incomplete:
         report["note"] = "no_history"
     settings = report["settings"]
 
@@ -567,7 +556,7 @@ def analyse(days=60, today=None, include_public=True):
     native_root = (CLAUDE_HOME / "skills").resolve()
     native = [r for r in all_records if L["claude_location"](r["path"], native_root)]
     cost = sum(len(r["name"]) + len(r["description"]) + 4 for r in native)
-    if native and (cost > LIST_BUDGET * 0.5 or len(native) > 40):
+    if not incomplete and native and (cost > LIST_BUDGET * 0.5 or len(native) > 40):
         idle = [r for r in native if r["name"] not in used and r["name"] not in matched and r["name"] not in named]
         idle.sort(key=lambda r: -len(r["description"]))
         settings.append({"kind": "claude_list_budget", "native_skills": len(native), "listed_chars": cost,
@@ -585,7 +574,7 @@ def analyse(days=60, today=None, include_public=True):
 
     # 4. Skills nothing used, matched or named during the period.
     idle = sorted(n for n in names - OWN if n not in used and n not in matched and n not in named)
-    if names and work >= 20:
+    if not incomplete and names and work >= 20:
         settings.append({"kind": "unused", "count": len(idle), "of": len(names - OWN), "examples": idle[:10]})
 
     # 5. Japanese requests against English-only descriptions: index-time keywords help.

@@ -133,6 +133,7 @@ class UsageRecord(unittest.TestCase):
 
     def test_summary_mark_export_and_forget(self):
         self.turn(REQUEST, [("Skill", {"skill": "contract-review"})])
+        self.env["CLAUDE_CODE_SESSION_ID"] = "s1"
         out = self.run_router("usage", "mark", "bad")
         self.assertEqual(out["marked"], "bad")
         s = self.run_router("usage")

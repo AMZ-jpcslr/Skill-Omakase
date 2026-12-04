@@ -74,8 +74,10 @@ class UsageRecord(trf.Base):
         self.read("B", QUERY + " For letter B.")
         a, b = self.log()[-2]["id"], self.log()[-1]["id"]
         # The user writes in A ("the last pick was wrong"), then the agent runs the command.
-        self.prompt("さっきのスキル選びは外れでした", session="A")
-        self.router("usage", "mark", "bad")
+        hint = self.prompt("さっきのスキル選びは外れでした", session="A")
+        tag = hint.split("--chat ")[1].split()[0]
+        self.prompt("ありがとう", session="B")
+        self.router("usage", "mark", "bad", "--chat", tag)
         marks = [l for l in self.log() if "fb" in l]
         self.assertEqual([m["ref"] for m in marks], [a])
         self.assertNotIn(b, [m["ref"] for m in marks])
@@ -112,7 +114,7 @@ class CodexHistory(unittest.TestCase):
             os.environ.update(CODEX_HOME=str(codex), CLAUDE_CONFIG_DIR=str(Path(tmp) / ".claude"), HOME=tmp, USERPROFILE=tmp)
             try:
                 S = runpy.run_path(str(PLUGIN / "skills/skill-suggest/suggest.py"))
-                got = S["read_prompts"](now - timedelta(days=1), [10_000_000])
+                got = S["read_history"](now - timedelta(days=1), [10_000_000])[0]
             finally:
                 os.environ.clear()
                 os.environ.update(old)

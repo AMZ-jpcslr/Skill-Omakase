@@ -18,12 +18,14 @@ command and for reading the skill folders; `permissions off` removes the rules i
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 
 LAUNCHER_NAME = "find.py"
 RECORD_NAME = "permissions.json"
 HERE = Path(__file__).resolve().parent
+STORE = runpy.run_path(str(HERE / "store.py"))
 
 
 def state_folder():
@@ -52,7 +54,7 @@ def _write(path, text):
         Path(tmp).unlink(missing_ok=True)
 
 
-def launcher(state=None, python=None, router=None):
+def launcher(state=None, python=None, router=None, *, sync=True):
     """The launcher's path, written or rewritten when needed; None when it cannot be written."""
     state = Path(state) if state else state_folder()
     python = Path(python or sys.executable).as_posix()
@@ -64,12 +66,12 @@ def launcher(state=None, python=None, router=None):
             return None
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
             _write(path, text)
-            if read_record(state).get("enabled"):
-                # Rules the user asked for follow a move of Python or the plugin.
-                try:
-                    enable(state, python=python)
-                except (OSError, ValueError):
-                    pass
+        if sync:
+            # A different host may already have rewritten the shared launcher.
+            try:
+                synchronize_search(state, python, path)
+            except (OSError, ValueError):
+                pass
     except OSError:
         return None
     return path
@@ -96,15 +98,33 @@ def command(arg="<task>", state=None, host=None):
 
 def claude_settings_file():
     base = os.environ.get("CLAUDE_CONFIG_DIR")
-    return (Path(base) if base else Path.home() / ".claude") / "settings.json"
+    return ((Path(base) if base else Path.home() / ".claude") / "settings.json").resolve()
 
 
-def read_record(state):
+def profiles(state):
+    """Ownership is per settings file. Adopt the single-profile record from older builds."""
     try:
         d = json.loads((Path(state) / RECORD_NAME).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    if not isinstance(d, dict):
+        raise ValueError("invalid permission ownership record")
+    if "profiles" in d:
+        records = d["profiles"]
+        if not isinstance(records, dict) or not all(
+            Path(key).is_absolute() and Path(key).name.casefold() == "settings.json"
+            and isinstance(rules, list) and all(isinstance(r, str) for r in rules)
+            for key, rules in records.items()
+        ):
+            raise ValueError("invalid permission profiles")
+        return records
+    if d.get("enabled") and isinstance(d.get("settings"), str) and Path(d["settings"]).is_absolute():
+        return {os.path.normcase(str(Path(d["settings"]).resolve())): d["rules"]}
+    return {}
+
+
+def save_profiles(state, records):
+    STORE["write_json"](state / RECORD_NAME, {"profiles": records})
 
 
 def _path_rule(p):
@@ -130,7 +150,7 @@ def wanted_rules(state, python=None):
     folders = [*idx["DEFAULT"], *idx["roots"]()]
     rules = list(dict.fromkeys(_path_rule(f) for f in folders))
     python = Path(python or sys.executable).as_posix()
-    path = launcher(state, python=python)
+    path = launcher(state, python=python, sync=False)
     if path is not None:
         rules.append(f'Bash("{python}" "{path.as_posix()}" *)')
     return rules
@@ -151,9 +171,10 @@ def _save_settings(f, d):
     _write(f, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
 
 
-def enable(state=None, python=None):
-    state = Path(state) if state else state_folder()
-    f = claude_settings_file()
+def apply_rules(state, records, f, wanted):
+    """Update only rules we own. Journal new ownership before adding rules, so a retry can finish."""
+    key = os.path.normcase(str(f))
+    old = set(records.get(key, []))
     d = _load_settings(f)
     perms = d.setdefault("permissions", {})
     if not isinstance(perms, dict):
@@ -161,38 +182,63 @@ def enable(state=None, python=None):
     allow = perms.setdefault("allow", [])
     if not isinstance(allow, list):
         raise ValueError("permissions.allow in Claude Code settings.json is not a list")
-    old = set(read_record(state).get("rules", []))
-    rules = wanted_rules(state, python)
-    # Rules added before for an older Python or plugin place go; rules the user wrote stay.
-    kept = [r for r in allow if r not in old or r in rules]
-    added = [r for r in rules if r not in kept]
-    perms["allow"] = kept + added
-    if perms["allow"] != allow or not f.exists():
+    removed = [r for r in allow if r in old and r not in wanted]
+    added = [r for r in wanted if r not in allow]
+    if added:
+        records[key] = sorted(old.union(added))
+        save_profiles(state, records)
+    if added or removed:
+        perms["allow"] = [r for r in allow if r not in removed] + added
+        if not perms["allow"]:
+            del perms["allow"]
+            if not perms:
+                del d["permissions"]
         _save_settings(f, d)
-    mine = [r for r in rules if r in added or r in old]
-    _write(state / RECORD_NAME, json.dumps({"enabled": True, "rules": mine, "settings": str(f)}, ensure_ascii=False) + "\n")
+    records[key] = [r for r in wanted if r in old or r in added]
+    return added, removed
+
+
+def synchronize_search(state, python, path):
+    f = claude_settings_file()
+    key = os.path.normcase(str(f))
+    rule = f'Bash("{python}" "{path.as_posix()}" *)'
+    def needs_update(owned):
+        return any(r.startswith("Bash(") and r != rule for r in owned)
+    if not needs_update(profiles(state).get(key, [])):
+        return
+    with STORE["locked"](state / "permissions.lock"):
+        records = profiles(state)
+        owned = records.get(key, [])
+        if needs_update(owned):
+            # Moving Python authorizes a replacement search command only.
+            allow = _load_settings(f).get("permissions", {}).get("allow", [])
+            wanted = [r for r in owned if not r.startswith("Bash(") and r in allow]
+            apply_rules(state, records, f, wanted + [rule])
+            save_profiles(state, records)
+
+
+def enable(state=None, python=None):
+    state = Path(state) if state else state_folder()
+    f = claude_settings_file()
+    with STORE["locked"](state / "permissions.lock"):
+        rules = wanted_rules(state, python)
+        records = profiles(state)
+        added, _ = apply_rules(state, records, f, rules)
+        save_profiles(state, records)
     return {"permissions": "on", "settings": str(f), "rules": rules, "added": added}
 
 
 def disable(state=None):
     state = Path(state) if state else state_folder()
-    rec = read_record(state)
-    mine = set(rec.get("rules", []))
     f = claude_settings_file()
     removed = []
-    d = _load_settings(f)
-    allow = (d.get("permissions") or {}).get("allow") if isinstance(d.get("permissions"), dict) else None
-    if isinstance(allow, list) and mine:
-        removed = [r for r in allow if r in mine]
-        d["permissions"]["allow"] = [r for r in allow if r not in mine]
-        if removed:
-            # Leave no empty list or object behind where only these rules were.
-            if not d["permissions"]["allow"]:
-                del d["permissions"]["allow"]
-                if not d["permissions"]:
-                    del d["permissions"]
-            _save_settings(f, d)
-    (state / RECORD_NAME).unlink(missing_ok=True)
+    key = os.path.normcase(str(f))
+    with STORE["locked"](state / "permissions.lock"):
+        records = profiles(state)
+        if key in records:
+            _, removed = apply_rules(state, records, f, [])
+            del records[key]
+            save_profiles(state, records)
     return {"permissions": "off", "settings": str(f), "removed": removed}
 
 
@@ -205,5 +251,21 @@ def status(state=None):
         allow = set()
     rules = wanted_rules(state)
     missing = [r for r in rules if r not in allow]
-    return {"permissions": "on" if not missing else "partial" if len(missing) < len(rules) else "off",
-            "settings": str(f), "rules": rules, "missing": missing}
+    owned = profiles(state).get(os.path.normcase(str(f)), [])
+    extra = [r for r in owned if r in allow and r not in rules]
+    status_name = "on" if not missing else "off" if len(missing) == len(rules) else "partial"
+    return {"permissions": "partial" if extra else status_name,
+            "settings": str(f), "rules": rules, "missing": missing, "extra": extra}
+
+
+def remove_root_permission(state, root):
+    """A global root removal revokes only our own grants for that root, across profiles."""
+    rule = _path_rule(root)
+    records = profiles(state)
+    for key, owned in records.items():
+        if rule not in owned:
+            continue
+        f = Path(key)
+        allow = _load_settings(f).get("permissions", {}).get("allow", [])
+        apply_rules(state, records, f, [r for r in owned if r != rule and r in allow])
+        save_profiles(state, records)

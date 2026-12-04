@@ -108,7 +108,7 @@ class OptOutAndManualSkills(Base):
 class UpgradeKeepsKeywords(Base):
     def test_keywords_made_before_the_index_format_change_are_kept(self):
         self.router("index", "refresh")
-        idx = self.state / "skill-index.json"
+        idx = self.state / "skill-index-v5.json"
         rows = json.loads(idx.read_text(encoding="utf-8"))["records"]
         recs = {r["path"]: {"stamp": r["stamp"], "keywords": ["請求書"], "requests": ["請求書を読んで"], "asked": "8+kind",
                             "kind": "task"} for r in rows}

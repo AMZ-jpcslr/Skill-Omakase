@@ -46,7 +46,7 @@ class KindsAndTodos(unittest.TestCase):
         subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(CORE / "router.py"), "index", "refresh"],
                        env=self.env, check=True, capture_output=True, timeout=30)
         if kinds:
-            rows = json.loads((self.state / "skill-index.json").read_text(encoding="utf-8"))["records"]
+            rows = json.loads((self.state / "skill-index-v5.json").read_text(encoding="utf-8"))["records"]
             recs = {r["path"]: {"stamp": r["stamp"], "keywords": [], "requests": [], "asked": "8+kind",
                                 "kind": SKILLS[r["name"]][1]} for r in rows}
             (self.state / "skill-keywords.json").write_text(json.dumps({"version": 1, "records": recs}), encoding="utf-8")

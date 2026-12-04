@@ -33,7 +33,7 @@ class Doctor(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["SKILL_OMAKASE_STATE_DIR"] = self.tmp.name
-        Path(self.tmp.name, "skill-index.json").write_text(
+        Path(self.tmp.name, "skill-index-v5.json").write_text(
             json.dumps({"version": 2, "roots": [], "records": ROWS}, ensure_ascii=False), encoding="utf-8")
         self.D = runpy.run_path(str(CORE / "doctor.py"))
 
@@ -72,7 +72,7 @@ class Doctor(unittest.TestCase):
         self.assertIn("mermaid", r["hard_to_pick"][0]["specific_words"])
 
     def test_proposed_description_is_checked_not_written(self):
-        before = Path(self.tmp.name, "skill-index.json").read_bytes()
+        before = Path(self.tmp.name, "skill-index-v5.json").read_bytes()
         code, r = self.call("--skill", "helper", "--try-description",
                             "Rename and sort photo files by the date they were taken (EXIF). "
                             "Use when the user wants a folder of photos organized by date.")
@@ -81,12 +81,12 @@ class Doctor(unittest.TestCase):
         self.assertIn("too_short", r["before"]["issues"])
         self.assertNotIn("too_short", r["after"]["issues"])
         self.assertTrue(r["after"]["specific_words"])
-        self.assertEqual(Path(self.tmp.name, "skill-index.json").read_bytes(), before)
+        self.assertEqual(Path(self.tmp.name, "skill-index-v5.json").read_bytes(), before)
 
     def test_unknown_skill_and_missing_index(self):
         code, r = self.call("--skill", "no-such-skill")
         self.assertEqual((code, r["error"]), (1, "unknown_skill"))
-        Path(self.tmp.name, "skill-index.json").unlink()
+        Path(self.tmp.name, "skill-index-v5.json").unlink()
         code, r = self.call()
         self.assertEqual((code, r["error"]), (1, "index_missing"))
 
@@ -108,7 +108,7 @@ class Doctor(unittest.TestCase):
         import time
         many = [row(f"skill-{i}", f"Handle task {i} with tool{i % 97} and format{i % 31}: create, check and convert files "
                                   f"for area{i % 53}. Use when the user asks about area{i % 53}.", 1000 + i) for i in range(2000)]
-        Path(self.tmp.name, "skill-index.json").write_text(json.dumps({"version": 2, "roots": [], "records": many}))
+        Path(self.tmp.name, "skill-index-v5.json").write_text(json.dumps({"version": 2, "roots": [], "records": many}))
         t = time.perf_counter()
         code, r = self.call()
         self.assertEqual(code, 0)

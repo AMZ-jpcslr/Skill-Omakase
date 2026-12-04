@@ -35,11 +35,11 @@ MAX_ENTRIES = 20_000
 
 def _paths(L):
     state = L["STATE"]
-    return state / "skill-auto.json", state / "skill-auto-keywords.json"
+    return state / f"skill-auto-v{L['FORMAT']}.json", state / f"skill-auto-keywords-v{L['FORMAT']}.json"
 
 
 def _progress_path(L):
-    return L["STATE"] / "skill-auto-keywords-progress.json"
+    return L["STATE"] / f"skill-auto-keywords-progress-v{L['FORMAT']}.json"
 
 
 def keywords_allowed(L):
@@ -93,6 +93,14 @@ def roots(L):
     return out
 
 
+def file_stamp(path):
+    try:
+        st = os.stat(path, follow_symlinks=False)
+        return [st.st_mtime_ns, st.st_size]
+    except OSError:
+        return None
+
+
 def _folder_time(e):
     # On Windows a listing carries the folder times its parent directory cached, and NTFS
     # updates that copy later than the folder itself (a folder made and filled just now can
@@ -104,16 +112,12 @@ def _folder_time(e):
         t = e.stat(follow_symlinks=False).st_mtime_ns
     # A SKILL.md saved in place (its description edited) leaves its folder's time as it was on
     # every system; its own time is asked too, so the edit is indexed with the next prompt.
-    try:
-        t = max(t, os.stat(os.path.join(e.path, "SKILL.md")).st_mtime_ns)
-    except OSError:
-        pass
-    return t
+    return [t, file_stamp(os.path.join(e.path, "SKILL.md")),
+            file_stamp(os.path.join(e.path, "agents", "openai.yaml"))]
 
 
-def fingerprint(paths):
-    """{root: [root mtime, {folder: mtime}]} from one directory read per root and one stat
-    per folder (a few microseconds each)."""
+def fingerprint(paths, nested=None):
+    """Track top-level folders and the skill files and invocation policies already indexed."""
     out = {}
     for root in paths:
         try:
@@ -124,7 +128,11 @@ def fingerprint(paths):
                     if len(kids) >= MAX_ENTRIES:
                         break
                     if e.is_dir(follow_symlinks=False):
-                        kids[e.name] = _folder_time(e)
+                        stamp = _folder_time(e)
+                        for rel in (nested or {}).get(str(root), {}).get(e.name, []):
+                            skill = root / rel
+                            stamp.extend((file_stamp(skill), file_stamp(skill.parent / "agents/openai.yaml")))
+                        kids[e.name] = stamp
         except OSError:
             continue
         out[str(root)] = [top, kids]
@@ -196,9 +204,11 @@ def check(L, stale=(), now=None):
     st = _load(L, auto_path)
     previous_target = st.get("kw_try_for", [st.get("changed"), st.get("kw_code")])
     rts = roots(L)
-    fp = fingerprint(rts)
+    nested = st.get("nested", {})
+    fp = fingerprint(rts, nested)
     # The index format is remembered here, so the index itself is not read on every prompt.
     whole = (st.get("format") != L["FORMAT"] or not L["INDEX"].is_file()
+             or st.get("index_stamp") != file_stamp(L["INDEX"])
              or now - float(st.get("swept") or 0) > SWEEP)
     diff = None if whole else changes(st.get("fp"), fp)
     if diff is not None:
@@ -219,7 +229,20 @@ def check(L, stale=(), now=None):
         stats = None
     if stats is not None:
         walked = {str(r): None for r in rts} if diff is None else {r: set(v) for r, v in diff.items()}
-        fp = settle(fp, fingerprint(rts), walked)
+        # A whole or partial scan already wrote a coherent snapshot. Remember the
+        # nested files in it so later in-place edits can invalidate their top folder.
+        nested = {}
+        for row in L["read_json"](L["INDEX"], {})["records"]:
+            path = Path(row["path"])
+            for root in rts:
+                if path.is_relative_to(root):
+                    rel = path.relative_to(root)
+                    if len(rel.parts) > 2:
+                        nested.setdefault(str(root), {}).setdefault(rel.parts[0], []).append(str(rel))
+                    break
+        st["nested"] = nested
+        st["index_stamp"] = file_stamp(L["INDEX"])
+        fp = settle(fp, fingerprint(rts, nested), walked)
     if stats is not None and (stats["read"] or stats["removed"] or done["walked"] == "whole"):
         st["changed"] = now
     code = _keyword_code()

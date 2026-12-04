@@ -270,6 +270,7 @@ def command(argv):
     if a.trial and not a.skill:
         p.error("--try-description needs --skill")
     L = engine()
+    L["upgrade_index"]()
     records = records_of(L)
     if records is None:
         result = {"error": "index_missing", "action": "router.py index refresh"}
