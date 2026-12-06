@@ -24,7 +24,7 @@ Skill Omakaseは、依頼に合うスキルの参照先と作業ガイドを自�
 
 標準のスキル一覧を使わないまま標準より多く正解し、検索を何往復もするルーターの半分以下の時間で答えます。`~/.agents/skills` に置いたスキルは標準では使われませんが、Skill Omakaseなら同じように選べます。測定はSkill Omakase 1.0.0と同じコード（5455131）で2026年11月30日、標準とagentic-skill-routerは11月27日です。
 
-**1.0.0：Claude Code・Codex Desktop（Windows）**
+**1.0.1：Claude Code・Codex Desktop（Windows）**
 
 [最新の正式リリース](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/latest) · [紹介動画（19秒・音あり・MP4）](https://github.com/AMZ-jpcslr/Skill-Omakase/blob/main/assets/skill-omakase-demo.mp4)
 
@@ -59,7 +59,7 @@ PATHに登録したPython 3.10以上が必要です。PowerShellで `python --ve
 
 コマンドを使わず、アプリの画面だけで入れられます。
 
-1. [リリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/latest)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.0`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
+1. [リリースページ](https://github.com/AMZ-jpcslr/Skill-Omakase/releases/latest)から配布ZIPを取得し、展開します（例：`C:\Users\<ユーザー名>\skill-omakase-1.0.1`）。展開先はプラグインの配布元として使うので、導入後も残しておきます。
 2. Codex Desktopで、展開したフォルダを作業フォルダとして開きます。
 3. Codex Desktopを一度終了して開き直します。
 4. **プラグイン（Plugins）** を開き、配布元で **Skill Omakase** を選んでインストールします。

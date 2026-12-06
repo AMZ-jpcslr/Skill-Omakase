@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 os.environ.pop("SKILL_OMAKASE_STATE_DIR", None)  # each test uses its own state folder under its own HOME
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,8 +123,10 @@ class UpgradeKeepsKeywords(Base):
             r.pop("mstamp", None)
         idx.write_text(json.dumps(old), encoding="utf-8")
         self.router("index", "refresh")
-        L = runpy.run_path(str(CORE / "local_index.py"))
-        self.assertEqual(L["untranslated"](), 0)
+        # Loaded in this process: with the test's HOME, so it reads the test's index, not the user's.
+        with unittest.mock.patch.dict(os.environ, self.env, clear=True):
+            L = runpy.run_path(str(CORE / "local_index.py"))
+            self.assertEqual(L["untranslated"](), 0)
 
 
 class SearchCommand(Base):
