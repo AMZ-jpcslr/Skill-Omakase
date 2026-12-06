@@ -52,6 +52,49 @@ def plain(path, mode):
         return False
     return not (getattr(s,"st_file_attributes",0)&0x400) and mode(s.st_mode)
 
+def linked(s):
+    """A symlink, or on Windows any reparse point (a junction made by mklink /J)."""
+    return stat.S_ISLNK(s.st_mode) or bool(getattr(s,"st_file_attributes",0)&0x400)
+
+def is_file(path):
+    """A regular file, or a link to one (a SKILL.md kept elsewhere and linked in)."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (OSError,ValueError):
+        return False
+
+def folder_target(path):
+    """The real folder a linked folder (symlink, junction) points at, or None. Network paths,
+    the home folder and drive roots are not followed, so a link cannot make a prompt walk them."""
+    try:
+        p=path.resolve(strict=True)
+        if p.drive.startswith(chr(92)*2) or p in (HOME.resolve(), Path(p.anchor)) or not p.is_dir():
+            return None
+        return p
+    except (RuntimeError,OSError,ValueError):
+        return None
+
+def linked_reads(records=None):
+    """[(real path, is folder)] of indexed skills reached through a link that points outside the
+    skill folder roots: what a host that checks the real file needs read permission for."""
+    if records is None:
+        try:
+            records=read_json(INDEX,{}).get("records") or []
+        except (OSError,ValueError,AttributeError):
+            return []
+    allowed=[p for p in map(safe_root,(*DEFAULT,*roots())) if p is not None]
+    out={}
+    for row in records:
+        real=row.get("real") if isinstance(row,dict) else None
+        if not isinstance(real,str) or not Path(real).is_absolute():
+            continue
+        target=Path(real).parent if row.get("real_dir") else Path(real)
+        if not any(target.is_relative_to(a) for a in allowed):
+            out.setdefault(target,bool(row.get("real_dir")))
+    # A folder already covered by a linked parent folder needs no rule of its own.
+    folders=[t for t,d in out.items() if d]
+    return sorted((t,d) for t,d in out.items() if not any(t!=f and t.is_relative_to(f) for f in folders))
+
 def read_json(path, default):
     if path.is_symlink() or (path.exists() and not plain(path,stat.S_ISREG)):
         raise ValueError("not an ordinary file")
@@ -208,6 +251,7 @@ def scan(roots_to_scan,idx,changed=None):
     scanned=[]
     dirs=0
     codex_root=safe_root(CODEX_SKILLS)
+    visited=set()
     for root in dict.fromkeys(p for p in map(safe_root,roots_to_scan) if p is not None):
         scanned.append(str(root))
         only=None if changed is None else changed.get(str(root))
@@ -219,15 +263,18 @@ def scan(roots_to_scan,idx,changed=None):
                 if key.startswith(prefix) and os.sep in rest and rest.split(os.sep,1)[0] not in only:
                     records[key]=row
                     stats["reused"]+=1
-        stack=[(root,0)]
+        # Folders are remembered by their real location, so a link back up the tree or to a
+        # folder already walked is not followed. Rows keep the path the folder was reached by.
+        visited.add(root)
+        stack=[(root,0,root,False)]
         while stack:
-            base,depth=stack.pop()
+            base,depth,real,through=stack.pop()
             dirs+=1
             if dirs>MAX_DIRS or len(records)>=MAX_SKILLS:
                 stats["truncated"]=True
                 break
             path=base/"SKILL.md"
-            if plain(path,stat.S_ISREG):
+            if is_file(path):
                 try:
                     stamp=path.stat()
                     stamp=[stamp.st_mtime_ns,stamp.st_size,stamp.st_ino]
@@ -251,17 +298,41 @@ def scan(roots_to_scan,idx,changed=None):
                         # Codex allow_implicit_invocation: false) is never offered automatically.
                         if row and (flags.get("manual") or codex_manual(base)):
                             row["manual"]=True
-                    if row: records[key]=row
+                    if row:
+                        # Reached through a link: where the file really is, for the host's read
+                        # permission (Claude Code checks the file a link points at).
+                        real_file=path.resolve() if linked(path.lstat()) else real/"SKILL.md" if through else None
+                        want={"real":str(real_file),"real_dir":real_file==real/"SKILL.md"} if real_file else {}
+                        if {k:row.get(k) for k in ("real","real_dir")}!={k:want.get(k) for k in ("real","real_dir")}:
+                            row={k:v for k,v in row.items() if k not in ("real","real_dir")}|want
+                        records[key]=row
                     else: stats["skipped"]+=1
                 except (OSError,UnicodeError):
                     stats["skipped"]+=1
             if depth>=5: continue
             try:
-                stack.extend((x,depth+1) for x in sorted(base.iterdir(),reverse=True)
-                             if (only is None or depth or x.name in only)
-                             and (not x.name.startswith(".") or (depth==0 and x.name==".system" and root==codex_root))
-                             and x.name not in ("node_modules","__pycache__","references","assets","scripts")
-                             and plain(x,stat.S_ISDIR))
+                for x in sorted(base.iterdir(),reverse=True):
+                    if not ((only is None or depth or x.name in only)
+                            and (not x.name.startswith(".") or (depth==0 and x.name==".system" and root==codex_root))
+                            and x.name not in ("node_modules","__pycache__","references","assets","scripts")):
+                        continue
+                    try:
+                        s=x.lstat()
+                    except OSError:
+                        continue
+                    if linked(s):
+                        # Skill folders are often linked in (installers, dotfiles, a cloned repo):
+                        # follow a link to a folder, but never to one that holds the root itself.
+                        # A folder already walked is not walked again through a link.
+                        target=folder_target(x)
+                        if target is None or target in visited or root.is_relative_to(target):
+                            continue
+                    elif stat.S_ISDIR(s.st_mode):
+                        target=real/x.name
+                    else:
+                        continue
+                    visited.add(target)
+                    stack.append((x,depth+1,target,through or linked(s)))
             except OSError:
                 stats["skipped"]+=1
         if stats["truncated"]: break
@@ -460,12 +531,12 @@ def indexed_path(row,allowed):
     p=Path(row["path"])
     if not NAME.fullmatch(row["name"]) or any(ord(c)<32 for c in str(p)) or p.name!="SKILL.md":
         return None
-    if not p.is_absolute() or not any(p.is_relative_to(root) for root in allowed) or not plain(p,stat.S_ISREG):
+    # The path the index reached it by: inside a skill folder root with no ".." step. A skill
+    # folder linked into a root (and a linked SKILL.md) is offered by that path, as the host sees it.
+    if (not p.is_absolute() or os.path.normpath(p)!=str(p)
+            or not any(p.is_relative_to(root) for root in allowed) or not is_file(p)):
         return None
-    try:
-        return p if p.resolve(strict=True)==p else None
-    except (OSError,ValueError,RuntimeError):
-        return None
+    return p
 
 JAPANESE=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 

@@ -70,7 +70,11 @@ class RC2(fixture.Base):
         saved = subprocess.run(fixture.PY + [str(mark), "--mark", "bad", *args], env=self.env,
                                cwd=self.project, capture_output=True, check=True)
         self.assertEqual(json.loads(saved.stdout)["request"], first)
-        self.assertNotIn("--mark", self.prompt("スキル選びの仕組みを説明して"))
+        # A request about skills is routed like any other; the verdict command it also gets is
+        # only for a verdict, which the agent tells from the request.
+        ctx = self.prompt("スキル選びの仕組みを説明して")
+        self.assertIn("find.py", ctx)
+        self.assertIn("評価でなければ実行しない", ctx)
 
     def test_json_encoded_mark_is_not_a_search_on_either_host(self):
         import runpy

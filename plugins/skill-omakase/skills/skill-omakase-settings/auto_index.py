@@ -18,6 +18,7 @@ skill's name and description excerpt to the user's own claude or codex command.
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -95,7 +96,8 @@ def roots(L):
 
 def file_stamp(path):
     try:
-        st = os.stat(path, follow_symlinks=False)
+        # A linked SKILL.md is stamped by the file it names, so an edit there is noticed.
+        st = os.stat(path)
         return [st.st_mtime_ns, st.st_size]
     except OSError:
         return None
@@ -112,8 +114,16 @@ def _folder_time(e):
         t = e.stat(follow_symlinks=False).st_mtime_ns
     # A SKILL.md saved in place (its description edited) leaves its folder's time as it was on
     # every system; its own time is asked too, so the edit is indexed with the next prompt.
-    return [t, file_stamp(os.path.join(e.path, "SKILL.md")),
-            file_stamp(os.path.join(e.path, "agents", "openai.yaml"))]
+    stamp = [t, file_stamp(os.path.join(e.path, "SKILL.md")),
+             file_stamp(os.path.join(e.path, "agents", "openai.yaml"))]
+    st = os.stat(e.path, follow_symlinks=False)
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+        # A linked folder: the folder it points at changes, not the link.
+        try:
+            stamp.append(os.stat(e.path).st_mtime_ns)
+        except OSError:
+            stamp.append(None)
+    return stamp
 
 
 def fingerprint(paths, nested=None):
@@ -127,7 +137,7 @@ def fingerprint(paths, nested=None):
                 for e in it:
                     if len(kids) >= MAX_ENTRIES:
                         break
-                    if e.is_dir(follow_symlinks=False):
+                    if e.is_dir():  # linked skill folders are indexed too
                         stamp = _folder_time(e)
                         for rel in (nested or {}).get(str(root), {}).get(e.name, []):
                             skill = root / rel
@@ -243,6 +253,12 @@ def check(L, stale=(), now=None, *, prepare_only=False):
         st["nested"] = nested
         st["index_stamp"] = file_stamp(L["INDEX"])
         fp = settle(fp, fingerprint(rts, nested), walked)
+        # Skills linked in from elsewhere need their own read rules while `permissions on` is in effect.
+        try:
+            import runpy
+            runpy.run_path(str(HERE / "find_command.py"))["sync_linked_reads"](L["STATE"], L)
+        except (OSError, ValueError, AttributeError, TypeError, KeyError, RuntimeError):
+            pass
     if stats is not None and (stats["read"] or stats["removed"] or done["walked"] == "whole"):
         st["changed"] = now
     code = _keyword_code()
