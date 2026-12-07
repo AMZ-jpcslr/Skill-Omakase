@@ -1,6 +1,6 @@
 {
   "name": "skill-omakase",
-  "version": "1.0.1-rc.2",
+  "version": "1.0.1",
   "description": "Local skill routing with opt-in scopes and on-demand recommendations.",
   "interface": {
     "displayName": "Skill Omakase",
