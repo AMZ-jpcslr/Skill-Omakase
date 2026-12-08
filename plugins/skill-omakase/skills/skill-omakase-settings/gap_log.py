@@ -89,10 +89,10 @@ def _tool_calls(node):
 # The agent running Skill Omakase's own search, in either host's log format: router.py index find,
 # or the launcher in the state folder that runs it (find_command.py).
 SEARCHED = re.compile(r"router\.py[\s,\"'\\]*index[\s,\"'\\]*find\b|" + re.escape(STATE_DIR.name) + r"[/\\]+find\.py\b(?![\"'\s]+--mark)")
-# The plugin's own record commands (a verdict, the history, the summary). A turn that ran one is
-# about Skill Omakase, whatever its words: it is neither a work request nor a no-fit.
-OWN_COMMAND = re.compile(r"router\.py[\s,\"'\\]*usage\b|" + r"feedback-v2[/\\]+mark\.py\b|"
-                         + re.escape(STATE_DIR.name) + r"[/\\]+find\.py[\"'\s]+--mark\b")
+# A verdict may be saved alongside new work. Keep it distinct from other settings commands.
+USAGE_COMMAND = re.compile(r"router\.py[\s,\"'\\]*usage\b")
+VERDICT_COMMAND = re.compile(USAGE_COMMAND.pattern + r"\s+mark\b|feedback-v2[/\\]+mark\.py[\"'\s]+--mark\b|"
+                             + re.escape(STATE_DIR.name) + r"[/\\]+find\.py[\"'\s]+--mark\b")
 
 # A skill counts as used when its instructions were read: the Skill tool, a file-reading tool
 # (Read), or a shell command that prints a file. A SKILL.md path in a listing, an existence check
@@ -178,10 +178,6 @@ def _shell_commands(o):
             yield cmd
 
 
-def _own_command(o):
-    return any(OWN_COMMAND.search(cmd) for cmd in _shell_commands(o))
-
-
 def _searched(o):
     for call in _tool_calls(o):
         name = str(call.get("name") or call.get("type") or "").lower().removeprefix("functions.")
@@ -242,7 +238,7 @@ def _failed_results(o):
             stack.extend(x)
 
 
-def last_turn(path, keep_own=False, detail=False, aliases=None):
+def last_turn(path, keep_own=False, detail=False, aliases=None, separate_work=None):
     """(request text or None, skills opened after it) from the end of a Claude Code or Codex
     transcript. None when the last turn did not start with the user's own words (a slash
     command, a notification) or is not in the part read."""
@@ -257,6 +253,7 @@ def last_turn(path, keep_own=False, detail=False, aliases=None):
             f.readline()
         lines = f.read().splitlines()
     prompt, searched = None, False
+    verdict = False
     reads = []          # [(call id or None, names)], in order
     for raw in lines:
         if not raw.strip():
@@ -280,15 +277,24 @@ def last_turn(path, keep_own=False, detail=False, aliases=None):
             # A slash command or a host notice starts a turn that is not a request in words.
             prompt = None if start.lstrip().startswith("<") else start
             reads, searched = [], False
+            verdict = False
             continue
         failed = set(_failed_results(o))
         if failed:
             reads = [(i, n) for i, n in reads if i is None or i not in failed]
         reads.extend(_calls(o, aliases))
-        if _own_command(o):
-            reads.append((None, {"skill-omakase-settings"}))
+        for cmd in _shell_commands(o):
+            if VERDICT_COMMAND.search(cmd):
+                verdict = True
+            elif USAGE_COMMAND.search(cmd):
+                reads.append((None, {"skill-omakase-settings"}))
         searched = searched or _searched(o)
     opened = set().union(*(n for _, n in reads)) if reads else set()
+    if keep_own and verdict:
+        if opened - OWN or searched or (prompt and separate_work and separate_work(prompt)):
+            opened -= OWN
+        else:
+            opened.add("skill-omakase-settings")
     opened = opened if keep_own else opened - OWN
     return (prompt, opened, searched) if detail else (prompt, opened)
 

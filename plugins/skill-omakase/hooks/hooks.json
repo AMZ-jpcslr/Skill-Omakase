@@ -8,7 +8,7 @@
             "command": "python3 -I -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.py\" 2>/dev/null || python -I -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.py\"",
             "commandWindows": "python -I -B -X utf8 -c \"import os,runpy,sys;sys.argv.extend(['hook']);runpy.run_path(os.path.join(os.environ['PLUGIN_ROOT'],'skills','skill-omakase-settings','router.py'),run_name='__main__')\"",
             "timeout": 15,
-            "statusMessage": "Skill Omakase 1.0.1"
+            "statusMessage": "Skill Omakase 1.0.2-rc.1"
           }
         ]
       }

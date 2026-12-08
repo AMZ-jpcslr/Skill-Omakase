@@ -59,6 +59,24 @@ class AutoIndex(unittest.TestCase):
         self.assertEqual(len(self.names()), 30)
         self.assertIsNone(self.A["check"](self.L)["walked"])
 
+    def test_linked_rules_cover_descendants_and_skip_content_only_edits(self):
+        external = Path(self.tmp.name).resolve() / "outside"
+        targets = [(external / "alpha", True), (external / "alpha/child", True),
+                   (external / "alpha/note.md", False), (external / "standalone.md", False),
+                   (self.skills.resolve() / "local", True)]
+        rows = [{"real": str(p / "SKILL.md" if folder else p), "real_dir": folder} for p, folder in targets]
+        self.assertEqual(self.L["linked_reads"](rows), [(external / "alpha", True),
+                                                       (external / "standalone.md", False)])
+        self.A["check"](self.L, prepare_only=True)
+        source = write_skill(self.skills, "filler-03", "A different description.")
+        real_run_path = runpy.run_path
+        def check_module(path, *args, **kwargs):
+            self.assertNotEqual(Path(path).name, "find_command.py", "unexpected permissions sync")
+            return real_run_path(path, *args, **kwargs)
+        with patch.object(runpy, "run_path", side_effect=check_module):
+            result = self.A["check"](self.L, prepare_only=True)
+        self.assertEqual(result["walked"], [source.parent.name])
+
     def test_unchanged_folders_write_nothing(self):
         self.A["check"](self.L)
         auto = self.state / "skill-auto-v5.json"
