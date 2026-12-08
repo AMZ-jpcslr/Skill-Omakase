@@ -131,8 +131,73 @@ class Verdicts(fixture.Base):
         self.assertIn("未保存", hint)
         self.assertNotIn("--mark", hint)
 
+    def test_feedback_with_new_work_keeps_both_targets(self):
+        first = self.work(fixture.QUERY, "invoice-reader")
+        words = "The last skill was wrong. Plan vegetarian dinners for the family."
+        hint = self.prompt(words)
+        tag, target = re.search(r"--chat ([0-9a-f]+) --request ([0-9a-f]+)", hint).groups()
+        self.assertEqual(target, first)
+        self.router("usage", "mark", "bad", "--chat", tag, "--request", first)
+        command = next(l for l in hint.splitlines() if "--mark " in l)
+        command = command[command.index('"'):].replace("<good|bad|clear>", "bad")
+        records = self.use("Bash", {"command": command})
+        records += self.use("Skill", {"skill": "meal-planner"}, tid="meal")
+        self.stop(self.transcript(words, records))
+        second = self.target(self.prompt("The last skill choice was good."))
+        self.assertNotEqual(first, second)
+        self.router("usage", "mark", "good", "--chat", tag, "--request", second)
+        hist = self.router("usage", "history", "--chat", tag)["requests"]
+        self.assertEqual([(h["id"], h["used"], h["verdicts"]) for h in hist],
+                         [(second, ["meal-planner"], [{"fb": "good"}]),
+                          (first, ["invoice-reader"], [{"fb": "bad"}])])
+
+    def test_text_only_work_and_rating_only_followup(self):
+        first = self.work(fixture.QUERY, "invoice-reader")
+        for words in ("Wrong skill. Please undo that.", "The last skill was slow and hard to use.",
+                      "That skill was great and just what I needed.", "The last skill was wrong. Please mark it as bad."):
+            self.assertEqual(self.verdict_turn(words, "bad"), first)
+        self.assertEqual(len(self.log()), 1)
+        self.assertEqual(self.verdict_turn("前のスキルは外れ。次は一週間の献立を考えて。", "bad"), first)
+        entry = self.log()[-1]
+        self.assertEqual(entry["u"], [])
+        self.assertNotEqual(entry["id"], first)
+        self.assertEqual(self.target(self.prompt("今のスキルは合っていました")), entry["id"])
+
 
 class BrokenSettings(fixture.Base):
+    def test_large_settings_roundtrip_and_full_recovery_copy(self):
+        path = self.state / "settings.json"
+        projects = [str(self.home / ("研究" * 100 + str(i))) for i in range(120)]
+        settings = {"all_projects": False, "folderless": False, "projects": projects,
+                    "record_gaps": False, "auto_keywords": False, "future_key": "unchanged"}
+        raw = json.dumps(settings, ensure_ascii=False).encode("utf-8")
+        self.assertGreater(len(raw), 65537)
+        path.write_bytes(raw)
+        self.assertEqual(self.router("status")["projects"], projects)
+        changed = self.router("show-picks", "off")
+        for key, value in settings.items():
+            self.assertEqual(changed[key], value, key)
+        self.assertFalse((self.state / "settings.json.broken").exists())
+        broken = path.read_bytes()[:-4]
+        path.write_bytes(broken)
+        repaired = self.router("project", "on")
+        self.assertFalse(repaired["record_gaps"])
+        self.assertFalse(repaired["auto_keywords"])
+        self.assertEqual((self.state / "settings.json.broken").read_bytes(), broken)
+
+    def test_write_limit_leaves_previous_file_intact(self):
+        import runpy
+        from unittest.mock import patch
+        router = runpy.run_path(str(fixture.ROUTER))
+        path = self.state / "settings.json"
+        original = path.read_bytes()
+        settings = json.loads(original)
+        settings["future_key"] = "x" * 500
+        with patch.dict(router["write_config_bytes"].__globals__, SETTINGS_LIMIT=400):
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                router["save_config"](path, settings)
+        self.assertEqual(path.read_bytes(), original)
+
     def test_broken_settings_are_reported_once_and_repaired_by_a_command(self):
         settings = self.state / "settings.json"
         settings.write_text('{"projects": ["%s"], "show_picks": false,' % str(self.project).replace("\\", "\\\\"), encoding="utf-8")

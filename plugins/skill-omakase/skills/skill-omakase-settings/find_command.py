@@ -184,8 +184,7 @@ def wanted_rules(state, python=None):
     import runpy
     idx = runpy.run_path(str(HERE / "local_index.py"))
     folders = [*idx["DEFAULT"], *idx["roots"]()]
-    rules = list(dict.fromkeys(_path_rule(f) for f in folders))
-    rules += [r for r in linked_read_rules(idx) if r not in rules]
+    rules = list(dict.fromkeys([_path_rule(f) for f in folders] + linked_read_rules(idx)))
     python = Path(python or sys.executable).as_posix()
     path = launcher(state, python=python, sync=False)
     if path is not None:
@@ -219,19 +218,23 @@ def apply_rules(state, records, f, wanted):
     allow = perms.setdefault("allow", [])
     if not isinstance(allow, list):
         raise ValueError("permissions.allow in Claude Code settings.json is not a list")
-    removed = [r for r in allow if r in old and r not in wanted]
-    added = [r for r in wanted if r not in allow]
+    wanted_rules = set(wanted)
+    allowed_rules = set(allow)
+    removed = [r for r in allow if r in old and r not in wanted_rules]
+    added = [r for r in wanted if r not in allowed_rules]
     if added:
         records[key] = sorted(old.union(added))
         save_profiles(state, records)
     if added or removed:
-        perms["allow"] = [r for r in allow if r not in removed] + added
+        removed_rules = set(removed)
+        perms["allow"] = [r for r in allow if r not in removed_rules] + added
         if not perms["allow"]:
             del perms["allow"]
             if not perms:
                 del d["permissions"]
         _save_settings(f, d)
-    records[key] = [r for r in wanted if r in old or r in added]
+    managed = old.union(added)
+    records[key] = [r for r in wanted if r in managed]
     return added, removed
 
 
@@ -269,10 +272,12 @@ def sync_linked_reads(state=None, idx=None):
     idx = idx or runpy.run_path(str(HERE / "local_index.py"))
     base = {_path_rule(p) for p in (*idx["DEFAULT"], *idx["roots"]())}
     links = linked_read_rules(idx)
+    link_set = set(links)
     def plan(owned):
-        stale = [r for r in owned if r.startswith("Read(") and r not in base and r not in links]
-        return stale, [r for r in links if r not in owned]
-    if plan(owned) == ([], []):
+        owned_set = set(owned)
+        stale = {r for r in owned if r.startswith("Read(") and r not in base and r not in link_set}
+        return stale, [r for r in links if r not in owned_set]
+    if not any(plan(owned)):
         return []
     with STORE["locked"](state / "permissions.lock"):
         records = profiles(state)
@@ -280,7 +285,7 @@ def sync_linked_reads(state=None, idx=None):
         stale, missing = plan(owned)
         if not owned or (not stale and not missing):
             return []
-        allow = _load_settings(f).get("permissions", {}).get("allow", [])
+        allow = set(_load_settings(f).get("permissions", {}).get("allow", []))
         added, _ = apply_rules(state, records, f, [r for r in owned if r in allow and r not in stale] + missing)
         save_profiles(state, records)
     return added

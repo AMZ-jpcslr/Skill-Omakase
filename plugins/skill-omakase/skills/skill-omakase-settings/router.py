@@ -23,6 +23,8 @@ EVENT = "UserPromptSubmit"
 TODO_EVENT = "PostToolUse"
 TODO_TOOLS = ("TaskCreate", "TodoWrite")
 LIMIT = 262144
+SETTINGS_LIMIT = 16 * 1024 * 1024
+SETTINGS_TOO_LARGE = "settings.json exceeds 16 MiB"
 DEFAULT = {"all_projects": False, "folderless": False, "projects": []}
 # Optional display setting; settings files written before it existed stay valid.
 OPTIONAL = {"show_picks": True, "record_gaps": True, "auto_keywords": True}
@@ -99,12 +101,18 @@ def reject_link(p):
     if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x400):
         raise ValueError("settings must not be a symlink or reparse point")
 
-def read_config(path):
+def settings_bytes(path):
     reject_link(path.parent)
     reject_link(path)
+    with path.open("rb") as f:
+        raw = f.read(SETTINGS_LIMIT + 1)
+    if len(raw) > SETTINGS_LIMIT:
+        raise ValueError(SETTINGS_TOO_LARGE)
+    return raw
+
+def read_config(path):
     try:
-        with path.open("rb") as f:
-            d = json.loads(f.read(65537))
+        d = json.loads(settings_bytes(path))
     except FileNotFoundError:
         return {**OPTIONAL,**blank()}
     # Keys this version does not know are kept as they are: Claude Code and Codex can run
@@ -120,17 +128,15 @@ def salvage_config(path):
     """For a settings file that cannot be read: the valid settings found in it (none when it is not
     JSON at all), and the broken file kept beside it as settings.json.broken, so a change made from
     the chat ("turn it on for this project") repairs it instead of failing like the hook did."""
-    reject_link(path.parent)
-    reject_link(path)
     try:
-        raw = path.read_bytes()[:65537]
+        raw = settings_bytes(path)
     except FileNotFoundError:
         return {**OPTIONAL,**blank()}
     try:
         d = json.loads(raw)
     except ValueError:
         d = None
-    c = {**OPTIONAL,**blank()}
+    c = {**OPTIONAL, **blank(), "record_gaps": False, "auto_keywords": False}
     if isinstance(d,dict):
         for k,v in d.items():
             if k=="projects":
@@ -141,15 +147,16 @@ def salvage_config(path):
                     c[k]=v
             else:
                 c[k]=v  # a setting of a newer version is kept as it is
-    backup = path.with_name(path.name+".broken")
-    reject_link(backup)
-    backup.write_bytes(raw)
+    write_config_bytes(path.with_name(path.name+".broken"), raw)
     return c
 
 def broken_settings_notice(now=None):
     """The hook cannot route with a settings file it cannot read. Say so to the user, at most once a
     day, instead of staying silent; nothing else is done with the file."""
-    if os.environ.get("SKILL_OMAKASE_CHILD") or not config_problem(STATE) or not STATE.exists():
+    if os.environ.get("SKILL_OMAKASE_CHILD") or not STATE.exists():
+        return {}
+    problem = config_problem(STATE)
+    if not problem:
         return {}
     now=time.time() if now is None else now
     mark=STATE.parent/"settings-notice.json"
@@ -162,6 +169,8 @@ def broken_settings_notice(now=None):
         save_config(mark,{"at":now})
     except (OSError,ValueError):
         return {}
+    if problem == SETTINGS_TOO_LARGE:
+        return {"systemMessage": f"Skill Omakase: {STATE} が16 MiBを超えています。設定ファイルを小さくすると自動選択を再開できます。"}
     return {"systemMessage":f"Skill Omakase: 設定ファイル {STATE} を読めないため、スキルの自動選択が止まっています。"
             "「Skill Omakaseをこのプロジェクトで有効にして」のように設定し直すと、読める設定を残して作り直します（壊れたファイルは settings.json.broken に残します）。"}
 
@@ -176,14 +185,19 @@ def config_problem(path):
         return type(err).__name__
 
 def save_config(path, data):
+    raw = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_config_bytes(path, raw)
+
+def write_config_bytes(path, raw):
+    if len(raw) > SETTINGS_LIMIT:
+        raise ValueError(SETTINGS_TOO_LARGE)
     reject_link(path.parent)
     reject_link(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd,tmp=tempfile.mkstemp(dir=path.parent)
     try:
-        with os.fdopen(fd,"w",encoding="utf-8") as f:
-            json.dump(data,f,ensure_ascii=False,indent=2)
-            f.write("\n")
+        with os.fdopen(fd,"wb") as f:
+            f.write(raw)
         os.replace(tmp,path)
     finally:
         Path(tmp).unlink(missing_ok=True)
@@ -404,7 +418,8 @@ def settings(path, cmd, flag, cwd):
     if problem and cmd=="status":
         kind, root=scope(cwd)
         return {"settings_error":problem,"settings_file":str(path),"current_scope":kind,"current_active":False,
-                "fix":"Any on/off command rewrites the file from the valid settings in it; the broken file is kept as settings.json.broken."}
+                "fix":("Reduce the size of settings.json before changing settings." if problem == SETTINGS_TOO_LARGE else
+                       "Any on/off command rewrites the file from the valid settings in it; the broken file is kept as settings.json.broken.")}
     c=salvage_config(path) if problem else read_config(path)
     kind, root=scope(cwd)
     if cmd=="off":
@@ -804,6 +819,31 @@ def read_gap_module():
 def read_usage_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("usage_log.py")))
 
+RATING_FOLLOWUP = re.compile(
+    r"(?:(?:please\s+)?(?:undo|clear|correct|change|withdraw|record|save|mark|rate)\s+(?:it|that)(?:\s+as\s+\w+)?"
+    r"|(?:please\s+)?(?:use|choose|pick|try)\s+(?:the other|a different)\s+one(?:\s+next time)?"
+    r"|(?:やっぱり|それを|さっきのを)?(?:訂正|取り消し|取消|撤回|保存|記録)(?:して|してください|て|てください))"
+    r"[.!?。！？\s]*$", re.I)
+
+def separate_work_request(prompt, idx):
+    """A verdict may be followed by a distinct text-only task with no skill read."""
+    routing = idx["OPEN"]
+    text = re.sub(r"(?:,?\s+and\s+|[、,]\s*(?=次は|次に|別件))", "。", routing["normalize"](prompt))
+    parts = [p.strip() for p in routing["SPLIT"].split(text) if p.strip()]
+    if len(parts) < 2 or not any(ABOUT_PICKS.search(p) for p in parts):
+        return False
+    for part in parts:
+        if ABOUT_PICKS.search(part) or RATING_FOLLOWUP.fullmatch(part) or not routing["work_clauses"](part):
+            continue
+        # Within feedback, the usual broad English imperative heuristic also matches
+        # "hard to use" or "just what I needed". Require an explicit request or action.
+        body = re.sub(r"^(?:(?:now|then|next)[, ]+)+", "", part)
+        if (idx["JAPANESE"].search(part) or routing["EN_LEAD"].match(body)
+                or routing["REQUEST"].match(body)
+                or re.match(r"(?:plan|review|draft|design|investigate|analy[sz]e|implement)\b", body)):
+            return True
+    return False
+
 def stop_response(raw,c):
     """Stop hook, on this computer only: record which skills were offered and used for the request
     this turn answered (usage.jsonl), and a work request no installed skill was used for (no-fit.jsonl)."""
@@ -824,7 +864,8 @@ def stop_response(raw,c):
     note_picks(e,gap)
     path=e.get("transcript_path")
     aliases = gap["path_aliases"](idx["read_json"](idx["INDEX"], {}).get("records", []))
-    turn=gap["last_turn"](path,keep_own=True,detail=True,aliases=aliases) if isinstance(path,str) and path else (None,set(),False)
+    turn=gap["last_turn"](path,keep_own=True,detail=True,aliases=aliases,
+                          separate_work=lambda p: separate_work_request(p, idx)) if isinstance(path,str) and path else (None,set(),False)
     d={}
     try:
         f,d=session_state(e.get("session_id"))

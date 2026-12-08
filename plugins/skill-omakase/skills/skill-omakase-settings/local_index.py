@@ -74,6 +74,17 @@ def folder_target(path):
     except (RuntimeError,OSError,ValueError):
         return None
 
+def linked_targets(records):
+    targets = set()
+    for row in records:
+        real = row.get("real") if isinstance(row, dict) else None
+        if isinstance(real, str):
+            path = Path(real)
+            if path.is_absolute():
+                folder = bool(row.get("real_dir"))
+                targets.add((path.parent if folder else path, folder))
+    return targets
+
 def linked_reads(records=None):
     """[(real path, is folder)] of indexed skills reached through a link that points outside the
     skill folder roots: what a host that checks the real file needs read permission for."""
@@ -82,18 +93,11 @@ def linked_reads(records=None):
             records=read_json(INDEX,{}).get("records") or []
         except (OSError,ValueError,AttributeError):
             return []
-    allowed=[p for p in map(safe_root,(*DEFAULT,*roots())) if p is not None]
-    out={}
-    for row in records:
-        real=row.get("real") if isinstance(row,dict) else None
-        if not isinstance(real,str) or not Path(real).is_absolute():
-            continue
-        target=Path(real).parent if row.get("real_dir") else Path(real)
-        if not any(target.is_relative_to(a) for a in allowed):
-            out.setdefault(target,bool(row.get("real_dir")))
-    # A folder already covered by a linked parent folder needs no rule of its own.
-    folders=[t for t,d in out.items() if d]
-    return sorted((t,d) for t,d in out.items() if not any(t!=f and t.is_relative_to(f) for f in folders))
+    allowed = {p for p in map(safe_root, (*DEFAULT, *roots())) if p is not None}
+    targets = linked_targets(records)
+    folders = allowed | {p for p, is_dir in targets if is_dir}
+    return sorted((p, is_dir) for p, is_dir in targets
+                  if p not in allowed and folders.isdisjoint(p.parents))
 
 def read_json(path, default):
     if path.is_symlink() or (path.exists() and not plain(path,stat.S_ISREG)):
@@ -338,6 +342,8 @@ def scan(roots_to_scan,idx,changed=None):
         if stats["truncated"]: break
     stats["removed"]=len(set(prev)-set(records))
     current=sorted(records.values(),key=lambda x:(x["name"],x["path"]))
+    if changed is not None:
+        stats["linked_targets_changed"] = linked_targets(previous) != linked_targets(current)
     write_json(idx,{"version":FORMAT,"roots":scanned,"records":current})
     return {**stats,"indexed":len(current),"roots":len(scanned)}
 

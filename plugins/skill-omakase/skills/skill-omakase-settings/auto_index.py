@@ -253,16 +253,19 @@ def check(L, stale=(), now=None, *, prepare_only=False):
         st["nested"] = nested
         st["index_stamp"] = file_stamp(L["INDEX"])
         fp = settle(fp, fingerprint(rts, nested), walked)
-        # Skills linked in from elsewhere need their own read rules while `permissions on` is in effect.
+    retry_links = st.pop("retry_linked_reads", False)
+    if retry_links or (stats is not None and stats.get("linked_targets_changed", True)):
+        # A full scan may follow a manual refresh. Incremental edits to descriptions alone
+        # leave the effective read rules unchanged. Retry a failed settings update next time.
         try:
             import runpy
             runpy.run_path(str(HERE / "find_command.py"))["sync_linked_reads"](L["STATE"], L)
         except (OSError, ValueError, AttributeError, TypeError, KeyError, RuntimeError):
-            pass
+            st["retry_linked_reads"] = True
     if stats is not None and (stats["read"] or stats["removed"] or done["walked"] == "whole"):
         st["changed"] = now
     code = _keyword_code()
-    dirty = stats is not None or st.get("fp") != fp or st.get("kw_code") != code
+    dirty = retry_links or stats is not None or st.get("fp") != fp or st.get("kw_code") != code
     st.update(fp=fp, kw_code=code, version=1)
     if prepare_only:
         if dirty:
