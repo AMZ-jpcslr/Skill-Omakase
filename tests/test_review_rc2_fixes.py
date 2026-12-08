@@ -153,7 +153,10 @@ class Verdicts(fixture.Base):
 
     def test_text_only_work_and_rating_only_followup(self):
         first = self.work(fixture.QUERY, "invoice-reader")
-        self.assertEqual(self.verdict_turn("Wrong skill. Please undo that.", "clear"), first)
+        for words in ("Wrong skill. Please undo that.", "The last skill was slow and hard to use.",
+                      "That skill was great and just what I needed.", "The last skill was wrong. Please mark it as bad."):
+            self.assertEqual(self.verdict_turn(words, "bad"), first)
+        self.assertEqual(len(self.log()), 1)
         self.assertEqual(self.verdict_turn("前のスキルは外れ。次は一週間の献立を考えて。", "bad"), first)
         entry = self.log()[-1]
         self.assertEqual(entry["u"], [])

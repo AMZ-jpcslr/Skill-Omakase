@@ -820,7 +820,7 @@ def read_usage_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("usage_log.py")))
 
 RATING_FOLLOWUP = re.compile(
-    r"(?:(?:please\s+)?(?:undo|clear|correct|change|withdraw|record|save)\s+(?:it|that)"
+    r"(?:(?:please\s+)?(?:undo|clear|correct|change|withdraw|record|save|mark|rate)\s+(?:it|that)(?:\s+as\s+\w+)?"
     r"|(?:please\s+)?(?:use|choose|pick|try)\s+(?:the other|a different)\s+one(?:\s+next time)?"
     r"|(?:やっぱり|それを|さっきのを)?(?:訂正|取り消し|取消|撤回|保存|記録)(?:して|してください|て|てください))"
     r"[.!?。！？\s]*$", re.I)
@@ -830,9 +830,19 @@ def separate_work_request(prompt, idx):
     routing = idx["OPEN"]
     text = re.sub(r"(?:,?\s+and\s+|[、,]\s*(?=次は|次に|別件))", "。", routing["normalize"](prompt))
     parts = [p.strip() for p in routing["SPLIT"].split(text) if p.strip()]
-    return (len(parts) > 1 and any(ABOUT_PICKS.search(p) for p in parts)
-            and any(not ABOUT_PICKS.search(p) and not RATING_FOLLOWUP.fullmatch(p)
-                    and routing["work_clauses"](p) for p in parts))
+    if len(parts) < 2 or not any(ABOUT_PICKS.search(p) for p in parts):
+        return False
+    for part in parts:
+        if ABOUT_PICKS.search(part) or RATING_FOLLOWUP.fullmatch(part) or not routing["work_clauses"](part):
+            continue
+        # Within feedback, the usual broad English imperative heuristic also matches
+        # "hard to use" or "just what I needed". Require an explicit request or action.
+        body = re.sub(r"^(?:(?:now|then|next)[, ]+)+", "", part)
+        if (idx["JAPANESE"].search(part) or routing["EN_LEAD"].match(body)
+                or routing["REQUEST"].match(body)
+                or re.match(r"(?:plan|review|draft|design|investigate|analy[sz]e|implement)\b", body)):
+            return True
+    return False
 
 def stop_response(raw,c):
     """Stop hook, on this computer only: record which skills were offered and used for the request
